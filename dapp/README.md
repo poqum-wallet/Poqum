@@ -10,7 +10,7 @@ From the extension repository root, start a local static server:
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Open `http://127.0.0.1:8000/dapp/` in the same browser profile as the extension. Load the unpacked extension from this repository root, and reload it at `chrome://extensions` after source changes. The extension injects `window.poqum` automatically into HTTP and HTTPS pages; reload the dApp tab after reloading the extension. It also exposes a UniSat-method-compatible `window.unisat` alias only when no other wallet already owns that name.
+Open `http://127.0.0.1:8000/dapp/` in the same browser profile as the extension. Load the unpacked extension from this repository root, and reload it at `chrome://extensions` after source changes. The extension injects `window.poqum` automatically into HTTPS pages and the local development origins `http://localhost` and `http://127.0.0.1`; public HTTP pages are not supported. Reload the dApp tab after reloading the extension. It also exposes a UniSat-method-compatible `window.unisat` alias only when no other wallet already owns that name.
 
 ## Current scope
 

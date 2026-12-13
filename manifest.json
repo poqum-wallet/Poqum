@@ -25,7 +25,7 @@
   },
   "content_scripts": [
     {
-      "matches": ["http://*/*", "https://*/*"],
+      "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
       "js": ["src/dapp-content.js"],
       "run_at": "document_start"
     }
@@ -33,7 +33,7 @@
   "web_accessible_resources": [
     {
       "resources": ["src/dapp-provider.js"],
-      "matches": ["http://*/*", "https://*/*"]
+      "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"]
     }
   ],
   "side_panel": {

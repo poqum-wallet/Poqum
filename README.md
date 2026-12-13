@@ -67,11 +67,13 @@ Mempool.space first and fall back to Blockstream Esplora if it is unavailable.
 Recovery searches can also fall back to Blockstream Esplora. Both services can
 see queried addresses and the request IP.
 
-The dApp provider is injected automatically into HTTP and HTTPS pages. A site
-can detect Poqum and request a connection, but receives no wallet address until
-you approve it. Approval shares one fresh receiving address on the selected
-network. Connected sites can separately request a message signature or a
-payment; each request requires its own approval.
+The dApp provider is injected automatically into HTTPS pages and local
+development pages at `http://localhost` and `http://127.0.0.1`. Public HTTP
+pages are not supported. A site can detect Poqum and request a connection, but
+receives no wallet address until you approve it. Approval shares one fresh
+receiving address on the selected network. Connected sites can separately
+request a message signature or a payment; each request requires its own
+approval.
 
 Preparing a dApp payment checks loaded vault addresses on the selected network
 with the public explorers to find spendable funds. Those providers receive the

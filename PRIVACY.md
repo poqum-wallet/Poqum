@@ -26,7 +26,9 @@ keys, or backup files to Poqum or to the service providers listed below.
 
 ## dApp connections
 
-The extension injects its provider automatically into HTTP and HTTPS pages.
+The extension injects its provider automatically into HTTPS pages and local
+development pages at `http://localhost` and `http://127.0.0.1`; public HTTP
+pages are not supported.
 Sites can detect Poqum and request a connection without first opening the
 browser toolbar popup. A site receives no wallet information unless you approve
 its connection request. If approved, Poqum shares one fresh receiving address
