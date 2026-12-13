@@ -207,10 +207,15 @@
           <div id="pending-item" class="balance-detail pending-detail"><i class="pending-dot" aria-hidden="true"></i><strong id="pending-total">0 sats</strong><span class="pending-caption">unconfirmed</span></div>
         </div>
       </section>
-      <button id="home-refresh-peek" class="home-refresh-peek" type="button" aria-label="Retry balance refresh" aria-live="polite" hidden>
+      <div id="home-refresh-peek" class="home-refresh-peek" aria-hidden="true" hidden>
         <svg viewBox="0 0 46 22" aria-hidden="true"><polygon points="3,11 8,2.5 17,2.5 22,11 17,19.5 8,19.5" fill="#EDE9FE"></polygon><polygon points="24,11 29,2.5 38,2.5 43,11 38,19.5 29,19.5" fill="#EDE9FE"></polygon><polygon points="9,11 11,7.5 14,7.5 16,11 14,14.5 11,14.5" fill="#1E1B4B"></polygon><polygon points="30,11 32,7.5 35,7.5 37,11 35,14.5 32,14.5" fill="#1E1B4B"></polygon></svg>
         <span id="home-refresh-peek-text"></span>
+      </div>
+      <button id="home-refresh-retry" class="home-refresh-peek home-refresh-retry" type="button" aria-label="Retry balance refresh" hidden>
+        <svg viewBox="0 0 46 22" aria-hidden="true"><polygon points="3,11 8,2.5 17,2.5 22,11 17,19.5 8,19.5" fill="#EDE9FE"></polygon><polygon points="24,11 29,2.5 38,2.5 43,11 38,19.5 29,19.5" fill="#EDE9FE"></polygon><polygon points="9,11 11,7.5 14,7.5 16,11 14,14.5 11,14.5" fill="#1E1B4B"></polygon><polygon points="30,11 32,7.5 35,7.5 37,11 35,14.5 32,14.5"></polygon></svg>
+        <span>Couldn’t update · tap to retry</span>
       </button>
+      <span id="home-refresh-live" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></span>
       <span id="balance-status" class="visually-hidden" role="status" aria-live="polite">Create a vault to get a receive address.</span>
 
       <section class="history-section" aria-labelledby="history-title">

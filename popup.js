@@ -93,6 +93,9 @@ let sendFeeEstimateRequestId = 0;
 let receiveCopyResetTimer = null;
 let refreshGeneration = 0;
 let refreshIndicatorGeneration = 0;
+let historyWheelTimer = 0;
+let historyWheelDistance = 0;
+let historyWheelGeneration = 0;
 let btcUsdPrice = 0;
 let bitcoinPriceRequest = null;
 let connectedDappTabId = null;
@@ -570,17 +573,24 @@ function setRefreshIndicator(state, { preserveError = false } = {}) {
   const home = byId('home-view');
   const peek = byId('home-refresh-peek');
   const text = byId('home-refresh-peek-text');
-  if (!home || !peek || !text) return;
+  const retry = byId('home-refresh-retry');
+  const live = byId('home-refresh-live');
+  if (!home || !peek || !text || !retry || !live) return;
   peek.style.top = `${byId('balance-card').offsetHeight + 8}px`;
+  retry.style.top = peek.style.top;
   home.dataset.refreshState = state;
   delete home.dataset.refreshPullReady;
   if (state === 'failed') home.dataset.refreshError = 'true';
   else if (state === 'refreshing' || state === 'refreshed' || !preserveError) delete home.dataset.refreshError;
-  peek.hidden = !['refreshing', 'refreshed', 'failed'].includes(state);
+  peek.hidden = !['refreshing', 'refreshed'].includes(state);
+  retry.hidden = state !== 'failed';
   text.textContent = state === 'refreshing'
     ? `Checking ${activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4'}…`
-    : state === 'refreshed' ? 'Up to date'
-      : state === 'failed' ? 'Couldn’t update · tap to retry' : '';
+    : state === 'refreshed' ? 'Up to date' : '';
+  live.textContent = state === 'refreshing'
+    ? `Checking ${activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4'} balance.`
+    : state === 'refreshed' ? 'Balance updated.'
+      : state === 'failed' ? 'Couldn’t update the balance. Retry is available.' : '';
   if (state === 'refreshed') {
     window.setTimeout(() => {
       if (indicatorGeneration === refreshIndicatorGeneration && home.dataset.refreshState === 'refreshed') setRefreshIndicator('idle');
@@ -1233,6 +1243,15 @@ async function loadLocks() {
 }
 
 async function refreshBalances({ networkId = activeNetworkId, networkOnly = false } = {}) {
+  historyWheelGeneration += 1;
+  window.clearTimeout(historyWheelTimer);
+  historyWheelTimer = 0;
+  historyWheelDistance = 0;
+  const historySection = document.querySelector('.home-view .history-section');
+  if (historySection) {
+    historySection.style.transition = '';
+    historySection.style.transform = '';
+  }
   const historyNetworkId = networkId;
   const requestId = ++refreshGeneration;
   const refreshController = new AbortController();
@@ -1318,7 +1337,8 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       await chrome.storage.session.set({ [BALANCE_PROVIDER_PREFERENCE_KEY]: nextProviderPreferences }).catch(() => {});
     }
     if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
-    const selectedNetworkFailures = results.filter((result, index) => lockList[index].networkId === historyNetworkId && result.status === 'rejected').length;
+    const selectedNetworkFailures = results.filter((result, index) => lockList[index].networkId === historyNetworkId
+      && (result.status === 'rejected' || result.value?.historyError)).length;
     const relevantResults = results.filter((result) => result.status === 'fulfilled' && result.value.lock.networkId === historyNetworkId);
     {
       const historyData = await chrome.storage.local.get(HISTORY_KEY);
@@ -2162,8 +2182,6 @@ const HISTORY_WHEEL_REFRESH_THRESHOLD = 12;
 let historyPullStartY = 0;
 let historyPullDistance = 0;
 let historyPullActive = false;
-let historyWheelDistance = 0;
-let historyWheelTimer = 0;
 homeHistorySection.addEventListener('touchstart', (event) => {
   if (byId('home-view').dataset.refreshState === 'refreshing' || homeHistorySection.scrollTop > 0) return;
   historyPullStartY = event.touches[0]?.clientY ?? Number.NaN;
@@ -2176,6 +2194,8 @@ homeHistorySection.addEventListener('touchmove', (event) => {
   if (delta <= 0) return;
   historyPullDistance = delta;
   event.preventDefault();
+  byId('home-refresh-retry').hidden = true;
+  byId('home-refresh-live').textContent = '';
   const refreshPeek = byId('home-refresh-peek');
   byId('home-view').dataset.refreshState = 'pulling';
   byId('home-view').dataset.refreshPullReady = String(delta >= HISTORY_REFRESH_THRESHOLD);
@@ -2196,6 +2216,7 @@ const finishHistoryPull = () => {
     byId('home-view').dataset.refreshState = 'idle';
     delete byId('home-view').dataset.refreshPullReady;
     byId('home-refresh-peek').hidden = true;
+    byId('home-refresh-retry').hidden = true;
     byId('home-refresh-peek-text').textContent = '';
   }
 };
@@ -2212,6 +2233,8 @@ homeHistorySection.addEventListener('wheel', (event) => {
       ? Math.abs(event.deltaY) * homeHistorySection.clientHeight
       : Math.abs(event.deltaY);
   historyWheelDistance += delta;
+  byId('home-refresh-retry').hidden = true;
+  byId('home-refresh-live').textContent = '';
   const refreshPeek = byId('home-refresh-peek');
   const home = byId('home-view');
   home.dataset.refreshState = 'pulling';
@@ -2221,7 +2244,10 @@ homeHistorySection.addEventListener('wheel', (event) => {
   homeHistorySection.style.transition = 'none';
   homeHistorySection.style.transform = `translateY(${Math.min(32, historyWheelDistance * 0.3)}px)`;
   window.clearTimeout(historyWheelTimer);
+  const gestureGeneration = ++historyWheelGeneration;
   historyWheelTimer = window.setTimeout(() => {
+    if (gestureGeneration !== historyWheelGeneration) return;
+    historyWheelTimer = 0;
     const shouldRefresh = historyWheelDistance >= HISTORY_WHEEL_REFRESH_THRESHOLD && home.dataset.refreshState !== 'refreshing';
     historyWheelDistance = 0;
     homeHistorySection.style.transition = '';
@@ -2231,10 +2257,11 @@ homeHistorySection.addEventListener('wheel', (event) => {
       home.dataset.refreshState = 'idle';
       delete home.dataset.refreshPullReady;
       refreshPeek.hidden = true;
+      byId('home-refresh-retry').hidden = true;
     }
   }, 450);
 }, { passive: false });
-byId('home-refresh-peek').addEventListener('click', () => {
+byId('home-refresh-retry').addEventListener('click', () => {
   if (byId('home-view').dataset.refreshState === 'failed') void refreshBalances();
 });
 byId('coin-unit').addEventListener('click', () => {
