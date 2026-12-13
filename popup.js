@@ -37,6 +37,7 @@ const LEVEL_KEY = 'pq-wallet-default-pqsb-level-v1';
 const HISTORY_KEY = 'pq-wallet-transaction-history-v1';
 const SNAPSHOT_KEY = 'pq-wallet-network-snapshots-v1';
 const BTC_PRICE_CACHE_KEY = 'pq-wallet-btc-usd-cache-v1';
+const BALANCE_PROVIDER_PREFERENCE_KEY = 'pq-wallet-balance-provider-preference-v1';
 const BTC_PRICE_CACHE_TTL_MS = 60_000;
 const SUPPORTED_LEVELS = [64, 72, 80, 87, 88, 95];
 const explorerBases = {
@@ -55,6 +56,8 @@ const esploraApiBases = {
   mainnet: 'https://blockstream.info/api',
   testnet4: 'https://blockstream.info/testnet4/api',
 };
+const balanceProviderBases = [apiBases, esploraApiBases];
+const balanceProviderNames = ['Mempool.space', 'Blockstream Esplora'];
 const networkNames = { mainnet: 'Bitcoin Mainnet', testnet4: 'Testnet 4' };
 const byId = (id) => document.getElementById(id);
 const setDisabled = (id, disabled) => {
@@ -89,6 +92,7 @@ let sendRecoveryAvailable = false;
 let sendFeeEstimateRequestId = 0;
 let receiveCopyResetTimer = null;
 let refreshGeneration = 0;
+let refreshIndicatorGeneration = 0;
 let btcUsdPrice = 0;
 let bitcoinPriceRequest = null;
 let connectedDappTabId = null;
@@ -491,14 +495,18 @@ function renderReceiveCopyButton(copied = false) {
     ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span>Copied</span>'
     : '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span>Copy address</span>';
 }
-async function fetchJsonWithTimeout(url, timeoutMs = 30_000, purpose = 'the request', provider = 'Mempool.space') {
+async function fetchJsonWithTimeout(url, timeoutMs = 30_000, purpose = 'the request', provider = 'Mempool.space', externalSignal = null) {
   const controller = new AbortController();
+  const abortForExternalSignal = () => controller.abort();
+  if (externalSignal?.aborted) controller.abort();
+  else externalSignal?.addEventListener('abort', abortForExternalSignal, { once: true });
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, { cache: 'no-store', signal: controller.signal });
     if (!response.ok) throw new Error(`${provider} returned HTTP ${response.status}.`);
     return await response.json();
   } catch (error) {
+    if (externalSignal?.aborted) throw new Error('Refresh timed out.');
     if (controller.signal.aborted) {
       throw new Error(`${provider} timed out while checking ${purpose} after ${Math.round(timeoutMs / 1_000)} seconds. Try again or check your connection.`);
     }
@@ -508,6 +516,7 @@ async function fetchJsonWithTimeout(url, timeoutMs = 30_000, purpose = 'the requ
     throw error;
   } finally {
     clearTimeout(timeout);
+    externalSignal?.removeEventListener('abort', abortForExternalSignal);
   }
 }
 async function fetchRecommendedFeeRate(network, timeoutMs) {
@@ -551,11 +560,38 @@ function showBalanceStatus(message, success = false) {
   status.textContent = message;
   status.className = `balance-status${success ? ' ok' : ''}`;
 }
-function setRefreshIndicator(state) {
+function setRefreshIndicator(state, { preserveError = false } = {}) {
+  const indicatorGeneration = ++refreshIndicatorGeneration;
   const dot = byId('drawer-network-dot');
-  if (!dot) return;
-  dot.classList.toggle('is-refreshing', state === 'refreshing');
-  dot.classList.toggle('is-refreshed', state === 'refreshed');
+  if (dot) {
+    dot.classList.toggle('is-refreshing', state === 'refreshing');
+    dot.classList.toggle('is-refreshed', state === 'refreshed');
+  }
+  const home = byId('home-view');
+  const peek = byId('home-refresh-peek');
+  const text = byId('home-refresh-peek-text');
+  if (!home || !peek || !text) return;
+  peek.style.top = `${byId('balance-card').offsetHeight + 8}px`;
+  home.dataset.refreshState = state;
+  delete home.dataset.refreshPullReady;
+  if (state === 'failed') home.dataset.refreshError = 'true';
+  else if (state === 'refreshing' || state === 'refreshed' || !preserveError) delete home.dataset.refreshError;
+  peek.hidden = !['refreshing', 'refreshed', 'failed'].includes(state);
+  text.textContent = state === 'refreshing'
+    ? `Checking ${activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4'}…`
+    : state === 'refreshed' ? 'Up to date'
+      : state === 'failed' ? 'Couldn’t update · tap to retry' : '';
+  if (state === 'refreshed') {
+    window.setTimeout(() => {
+      if (indicatorGeneration === refreshIndicatorGeneration && home.dataset.refreshState === 'refreshed') setRefreshIndicator('idle');
+    }, 1_600);
+  } else if (state === 'failed') {
+    window.setTimeout(() => {
+      if (indicatorGeneration === refreshIndicatorGeneration && home.dataset.refreshState === 'failed') {
+        setRefreshIndicator('idle', { preserveError: true });
+      }
+    }, 3_000);
+  }
 }
 function renderDrawerNetwork() {
   const label = byId('drawer-network-label');
@@ -808,13 +844,13 @@ function renderHistory() {
   list.replaceChildren();
   const pendingBalance = currentLocks.reduce((sum, lock) => sum + Number(lock.balance?.unconfirmed || 0), 0);
   const visibleActivity = activity.filter((tx) => historyDirection(tx));
-  const hasPendingReceive = visibleActivity.some((tx) => !tx.confirmed && historyDirection(tx) === 'received');
+  const hasPendingActivity = visibleActivity.some((tx) => !tx.confirmed);
   byId('history-empty').hidden = visibleActivity.length > 0 || pendingBalance !== 0;
   byId('history-empty-copy').textContent = activeNetworkId === 'testnet4'
     ? 'Get free test coins from the Testnet 4 faucet and they will show up here.'
     : 'Your Bitcoin transactions will show up here.';
   byId('history-empty-faucet').hidden = activeNetworkId !== 'testnet4';
-  if (pendingBalance !== 0 && !hasPendingReceive) {
+  if (pendingBalance !== 0 && !hasPendingActivity) {
     const item = document.createElement('button');
     item.type = 'button';
     const direction = pendingBalance > 0 ? 'received' : 'sent';
@@ -1192,18 +1228,37 @@ async function loadLocks() {
 async function refreshBalances({ networkId = activeNetworkId, networkOnly = false } = {}) {
   const historyNetworkId = networkId;
   const requestId = ++refreshGeneration;
+  const refreshController = new AbortController();
+  const refreshTimeout = setTimeout(() => refreshController.abort(), 20_000);
   setRefreshIndicator('refreshing');
   void refreshBitcoinPrice({ force: true });
   try {
-    const lockResult = await sendMessage({ type: 'pqsb:get-locks' });
+    const lockResult = await sendMessageWithTimeout(
+      { type: 'pqsb:get-locks' },
+      20_000,
+      'Refresh timed out.',
+    );
     if (!lockResult?.ok) throw new Error(lockResult?.error || 'Could not unlock vault records.');
     const locks = lockResult.locks && typeof lockResult.locks === 'object' ? lockResult.locks : {};
     const lockList = Object.values(locks).filter((lock) => !networkOnly || lock.networkId === historyNetworkId);
+    const providerPreferenceResult = await chrome.storage.session.get(BALANCE_PROVIDER_PREFERENCE_KEY).catch(() => ({}));
+    const providerPreferences = providerPreferenceResult[BALANCE_PROVIDER_PREFERENCE_KEY]
+      && typeof providerPreferenceResult[BALANCE_PROVIDER_PREFERENCE_KEY] === 'object'
+      ? providerPreferenceResult[BALANCE_PROVIDER_PREFERENCE_KEY]
+      : {};
+    const providerIndexes = Object.fromEntries([...new Set(lockList.map((lock) => lock.networkId))].map((id) => [
+      id,
+      Number.isInteger(providerPreferences[id]) && providerPreferences[id] >= 0
+        ? providerPreferences[id] % balanceProviderBases.length
+        : 0,
+    ]));
     const results = await Promise.allSettled(lockList.map(async (lock) => {
-      const base = apiBases[lock.networkId];
+      const providerIndex = providerIndexes[lock.networkId] || 0;
+      const providerName = balanceProviderNames[providerIndex];
+      const base = balanceProviderBases[providerIndex]?.[lock.networkId];
       if (!base) throw new Error(`Unsupported network for ${lock.address}.`);
-      const addressResponse = await fetch(`${base}/address/${encodeURIComponent(lock.address)}`, { cache: 'no-store' });
-      if (!addressResponse.ok) throw new Error(`Mempool.space returned HTTP ${addressResponse.status}.`);
+      const addressResponse = await fetch(`${base}/address/${encodeURIComponent(lock.address)}`, { cache: 'no-store', signal: refreshController.signal });
+      if (!addressResponse.ok) throw new Error(`${providerName} returned HTTP ${addressResponse.status}.`);
       const stats = await addressResponse.json();
       const confirmed = (stats.chain_stats?.funded_txo_sum || 0) - (stats.chain_stats?.spent_txo_sum || 0);
       const unconfirmed = (stats.mempool_stats?.funded_txo_sum || 0) - (stats.mempool_stats?.spent_txo_sum || 0);
@@ -1212,7 +1267,7 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       if (!balanceSaved?.ok) throw new Error(balanceSaved?.error || 'Could not save refreshed vault balance.');
       await persistNetworkState(locks, lock.networkId);
       try {
-        const utxoResponse = await fetch(`${base}/address/${encodeURIComponent(lock.address)}/utxo`, { cache: 'no-store' });
+        const utxoResponse = await fetch(`${base}/address/${encodeURIComponent(lock.address)}/utxo`, { cache: 'no-store', signal: refreshController.signal });
         if (utxoResponse.ok) {
           const utxos = await utxoResponse.json();
           lock.confirmedUtxos = Array.isArray(utxos) ? utxos.filter((utxo) => utxo.status?.confirmed && Number.isSafeInteger(utxo.value) && utxo.value > 0) : [];
@@ -1222,14 +1277,15 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
         }
       } catch {
         // A UTXO lookup failure must not discard a successfully refreshed balance.
+        if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
       }
       let txs = null;
       let historyError = false;
       if (lock.networkId === historyNetworkId) {
         const addressPath = `${base}/address/${encodeURIComponent(lock.address)}`;
         const loadTransactions = async (path) => {
-          const response = await fetch(`${addressPath}/${path}`, { cache: 'no-store' });
-          if (!response.ok) throw new Error(`Mempool.space returned HTTP ${response.status}.`);
+          const response = await fetch(`${addressPath}/${path}`, { cache: 'no-store', signal: refreshController.signal });
+          if (!response.ok) throw new Error(`${providerName} returned HTTP ${response.status}.`);
           return response.json();
         };
         const [chainResult, mempoolResult] = await Promise.allSettled([
@@ -1243,6 +1299,18 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       }
       return { lock, txs, historyError };
     }));
+    const failedProviderNetworks = new Set();
+    results.forEach((result, index) => {
+      if (result.status === 'rejected' || result.value.historyError) failedProviderNetworks.add(lockList[index].networkId);
+    });
+    if (failedProviderNetworks.size && requestId === refreshGeneration) {
+      const nextProviderPreferences = { ...providerPreferences };
+      for (const failedNetworkId of failedProviderNetworks) {
+        nextProviderPreferences[failedNetworkId] = (providerIndexes[failedNetworkId] + 1) % balanceProviderBases.length;
+      }
+      await chrome.storage.session.set({ [BALANCE_PROVIDER_PREFERENCE_KEY]: nextProviderPreferences }).catch(() => {});
+    }
+    if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
     const selectedNetworkFailures = results.filter((result, index) => lockList[index].networkId === historyNetworkId && result.status === 'rejected').length;
     const relevantResults = results.filter((result) => result.status === 'fulfilled' && result.value.lock.networkId === historyNetworkId);
     {
@@ -1358,9 +1426,10 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       const needsStatusCheck = [...mergedHistory.values()].filter((tx) => tx.confirmationNeedsRecheck
         || (!tx.confirmed && !byTxid.has(tx.txid))).slice(0, 20);
       await Promise.allSettled(needsStatusCheck.map(async (tx) => {
-        const status = await fetchJsonWithTimeout(`${apiBases[historyNetworkId]}/tx/${encodeURIComponent(tx.txid)}/status`, 7_000, 'cached transaction status');
+        const status = await fetchJsonWithTimeout(`${apiBases[historyNetworkId]}/tx/${encodeURIComponent(tx.txid)}/status`, 7_000, 'cached transaction status', 'Mempool.space', refreshController.signal);
         Object.assign(tx, reconcileConfirmationStatus(tx, status));
       }));
+      if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
       for (const tx of mergedHistory.values()) delete tx.confirmationNeedsRecheck;
       activity = [...mergedHistory.values()]
         .sort((a, b) => transactionSortTime(b) - transactionSortTime(a))
@@ -1368,20 +1437,23 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       savedHistory[historyNetworkId] = activity;
       await chrome.storage.local.set({ [HISTORY_KEY]: savedHistory });
     }
-    await reconcileDappBroadcasts(lockList);
+    await reconcileDappBroadcasts(lockList, refreshController.signal);
+    if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
     await persistNetworkState(locks, historyNetworkId, activity);
     await loadLocks();
+    if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
     if (settingsDrawer.classList.contains('is-open') && !byId('drawer-addresses').hidden) renderDrawerAddresses();
     if (requestId === refreshGeneration && activeNetworkId === historyNetworkId) {
-      setRefreshIndicator(selectedNetworkFailures === 0 ? 'refreshed' : 'idle');
+      setRefreshIndicator(selectedNetworkFailures === 0 ? 'refreshed' : 'failed');
     }
-  } catch (error) {
-    if (requestId === refreshGeneration && activeNetworkId === historyNetworkId) setRefreshIndicator('idle');
-    showBalanceStatus(error instanceof Error ? error.message : 'Could not refresh balances.');
+  } catch {
+    if (requestId === refreshGeneration && activeNetworkId === historyNetworkId) setRefreshIndicator('failed');
+  } finally {
+    clearTimeout(refreshTimeout);
   }
 }
 
-async function reconcileDappBroadcasts(locks) {
+async function reconcileDappBroadcasts(locks, signal = null) {
   const commitments = new Map();
   for (const lock of locks) {
     const commitment = lock.spendCommitment;
@@ -1408,6 +1480,8 @@ async function reconcileDappBroadcasts(locks) {
       `${apiBases[networkId]}/tx/${encodeURIComponent(commitment.txid)}/status`,
       7_000,
       'dApp transaction broadcast check',
+      'Mempool.space',
+      signal,
     );
     if (typeof status?.confirmed !== 'boolean') return;
     await sendMessage({
@@ -2071,6 +2145,90 @@ byId('visibility-toggle').addEventListener('click', () => {
   balanceHidden = !balanceHidden;
   renderBalance();
   renderHistory();
+});
+byId('home-refresh-button').addEventListener('click', () => {
+  if (byId('home-view').dataset.refreshState !== 'refreshing') void refreshBalances();
+});
+const homeHistorySection = document.querySelector('.home-view .history-section');
+const HISTORY_REFRESH_THRESHOLD = 48;
+const HISTORY_WHEEL_REFRESH_THRESHOLD = 12;
+let historyPullStartY = 0;
+let historyPullDistance = 0;
+let historyPullActive = false;
+let historyWheelDistance = 0;
+let historyWheelTimer = 0;
+homeHistorySection.addEventListener('touchstart', (event) => {
+  if (byId('home-view').dataset.refreshState === 'refreshing' || homeHistorySection.scrollTop > 0) return;
+  historyPullStartY = event.touches[0]?.clientY ?? Number.NaN;
+  historyPullDistance = 0;
+  historyPullActive = Number.isFinite(historyPullStartY);
+}, { passive: true });
+homeHistorySection.addEventListener('touchmove', (event) => {
+  if (!historyPullActive || homeHistorySection.scrollTop > 0) return;
+  const delta = (event.touches[0]?.clientY ?? historyPullStartY) - historyPullStartY;
+  if (delta <= 0) return;
+  historyPullDistance = delta;
+  event.preventDefault();
+  const refreshPeek = byId('home-refresh-peek');
+  byId('home-view').dataset.refreshState = 'pulling';
+  byId('home-view').dataset.refreshPullReady = String(delta >= HISTORY_REFRESH_THRESHOLD);
+  refreshPeek.hidden = false;
+  byId('home-refresh-peek-text').textContent = '';
+  homeHistorySection.style.transition = 'none';
+  homeHistorySection.style.transform = `translateY(${Math.min(48, delta * 0.55)}px)`;
+}, { passive: false });
+const finishHistoryPull = () => {
+  if (!historyPullActive) return;
+  const shouldRefresh = historyPullDistance >= HISTORY_REFRESH_THRESHOLD && byId('home-view').dataset.refreshState !== 'refreshing';
+  historyPullActive = false;
+  historyPullDistance = 0;
+  homeHistorySection.style.transition = '';
+  homeHistorySection.style.transform = '';
+  if (shouldRefresh) void refreshBalances();
+  else {
+    byId('home-view').dataset.refreshState = 'idle';
+    delete byId('home-view').dataset.refreshPullReady;
+    byId('home-refresh-peek').hidden = true;
+    byId('home-refresh-peek-text').textContent = '';
+  }
+};
+homeHistorySection.addEventListener('touchend', finishHistoryPull, { passive: true });
+homeHistorySection.addEventListener('touchcancel', finishHistoryPull, { passive: true });
+homeHistorySection.addEventListener('wheel', (event) => {
+  // At the top of the history card, a downward mouse-wheel gesture means
+  // "pull to refresh". Let ordinary scrolling work once the list has moved.
+  if (event.deltaY >= 0 || homeHistorySection.scrollTop > 0 || byId('home-view').dataset.refreshState === 'refreshing') return;
+  event.preventDefault();
+  const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE
+    ? Math.abs(event.deltaY) * 16
+    : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+      ? Math.abs(event.deltaY) * homeHistorySection.clientHeight
+      : Math.abs(event.deltaY);
+  historyWheelDistance += delta;
+  const refreshPeek = byId('home-refresh-peek');
+  const home = byId('home-view');
+  home.dataset.refreshState = 'pulling';
+  home.dataset.refreshPullReady = String(historyWheelDistance >= HISTORY_WHEEL_REFRESH_THRESHOLD);
+  refreshPeek.hidden = false;
+  byId('home-refresh-peek-text').textContent = '';
+  homeHistorySection.style.transition = 'none';
+  homeHistorySection.style.transform = `translateY(${Math.min(32, historyWheelDistance * 0.3)}px)`;
+  window.clearTimeout(historyWheelTimer);
+  historyWheelTimer = window.setTimeout(() => {
+    const shouldRefresh = historyWheelDistance >= HISTORY_WHEEL_REFRESH_THRESHOLD && home.dataset.refreshState !== 'refreshing';
+    historyWheelDistance = 0;
+    homeHistorySection.style.transition = '';
+    homeHistorySection.style.transform = '';
+    if (shouldRefresh) void refreshBalances();
+    else {
+      home.dataset.refreshState = 'idle';
+      delete home.dataset.refreshPullReady;
+      refreshPeek.hidden = true;
+    }
+  }, 450);
+}, { passive: false });
+byId('home-refresh-peek').addEventListener('click', () => {
+  if (byId('home-view').dataset.refreshState === 'failed') void refreshBalances();
 });
 byId('coin-unit').addEventListener('click', () => {
   balanceInSats = !balanceInSats;
