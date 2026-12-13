@@ -9,6 +9,7 @@ function createProvider({ storageThrows = false } = {}) {
   const listeners = new Map();
   const sentMessages = [];
   const storedValues = new Map();
+  let handshakeTimeout;
   let uuid = 0;
   const window = {
     location: { origin: 'https://dapp.example' },
@@ -38,7 +39,7 @@ function createProvider({ storageThrows = false } = {}) {
     window,
     sessionStorage,
     crypto: { randomUUID: () => `uuid-${++uuid}` },
-    setTimeout: () => 1,
+    setTimeout(callback) { handshakeTimeout = callback; return 1; },
     clearTimeout() {},
     Event: class Event { constructor(type) { this.type = type; } },
     console,
@@ -65,7 +66,7 @@ function createProvider({ storageThrows = false } = {}) {
     result: { accounts: ['tb1qconnected'], networkId: 'testnet4', connectionId: 'connection-1' },
   });
   const response = (request, result) => emit({ target: 'poqum:page', type: 'response', id: request.id, result });
-  return { window, sentMessages, connect, emit, response };
+  return { window, sentMessages, connect, emit, response, triggerHandshakeTimeout: () => handshakeTimeout?.() };
 }
 
 test('disconnect ignores a stale initial connection snapshot', async () => {
@@ -167,10 +168,8 @@ test('disconnect received before the initial connection snapshot invalidates tha
 
 test('approved requestAccounts response protects accounts from a delayed empty snapshot', async () => {
   const harness = createProvider();
-  harness.connect();
-  await harness.window.poqum.disconnect();
-
   const request = harness.window.poqum.requestAccounts();
+  harness.triggerHandshakeTimeout();
   const message = harness.sentMessages.at(-1);
   harness.response(message, { ok: true, accounts: ['tb1qapproved'], networkId: 'testnet4', connectionId: 'connection-2' });
   assert.deepEqual(Array.from(await request), ['tb1qapproved']);

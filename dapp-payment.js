@@ -170,9 +170,9 @@ async function loadFiatPrice() {
 }
 
 async function prepareReview() {
-  beginWalletActivity();
   stopProgressTimer();
   cancelRequested = false;
+  spend = null;
   updateApproveEnabled(false);
   byId('retry-button').hidden = true;
   byId('error-panel').hidden = true;
@@ -217,25 +217,7 @@ async function prepareReview() {
     if (plan.fee > 20_000) throw new Error('The network fee is too high for this payment right now. Try again later.');
     const changeSats = plan.total - details.amountSats - plan.fee;
     if (changeSats < 546) throw new Error('This payment leaves too little for a fresh change vault after the fee.');
-    const signingLock = plan.locks[0];
-    let created = reusableChangeLock;
-    if (!created || created.networkId !== details.networkId || created.level !== signingLock.level) {
-      created = await send({
-        type: 'pqsb:create-lock', level: signingLock.level, networkId: details.networkId,
-        label: `Change vault · Level ${signingLock.level}`,
-      });
-      reusableChangeLock = created;
-    }
-    const locktime = 500_000_000 + randomIntegerBelow(536_870_912);
     const inputs = plan.locks.map((lock) => ({ lock, funding: lock.confirmedUtxos[0] }));
-    const built = await send({
-      type: 'pqsb:build-spend',
-      request: {
-        fundingOutputs: inputs.map(({ funding }) => ({ txid: funding.txid, vout: funding.vout, amountSats: funding.value })),
-        locktime, recipientSats: details.amountSats, feeSats: plan.fee,
-        destination: details.address, changeDestination: created.address, networkId: details.networkId,
-      },
-    });
     spend = {
       locks: plan.locks,
       inputs: inputs.map(({ lock, funding }) => ({ lock, funding, cursor: 1 + randomIntegerBelow(0x7fff_fffe), signed: false })),
@@ -243,28 +225,23 @@ async function prepareReview() {
       destination: details.address,
       feeSats: plan.fee,
       inputTotalSats: plan.total,
-      changeSats: built.changeSats,
-      changeLockId: created.id,
-      changeDestination: created.address,
-      txHex: built.txHex,
+      changeSats,
+      changeLockId: null,
+      changeDestination: null,
+      txHex: null,
       txid: null,
-      locktime,
+      locktime: null,
       tries: 0,
     };
     byId('network-fee').textContent = `${plan.fee.toLocaleString()} sats${btcUsdPrice && details.networkId === 'mainnet' ? ` ≈ $${(plan.fee / 100_000_000 * btcUsdPrice).toFixed(2)}` : ''}`;
     byId('vault-count').textContent = `${plan.locks.length} ${plan.locks.length === 1 ? 'vault' : 'vaults'}`;
     byId('vault-count-row').hidden = false;
-    byId('change-address').textContent = compactAddress(created.address);
-    byId('change-address').title = created.address;
-    byId('change-address-row').hidden = false;
     byId('approve-button').textContent = 'Approve & sign';
     updateApproveEnabled(true);
   } catch (error) {
     spend = null;
     byId('network-fee').textContent = 'Unavailable';
     showReviewError(error instanceof Error ? error.message : 'Could not prepare this payment.', true);
-  } finally {
-    endWalletActivity();
   }
 }
 
@@ -308,6 +285,30 @@ async function signAndReturn() {
   updateApproveEnabled(false);
   showSearching(activeSpend);
   try {
+    if (!activeSpend.txHex) {
+      const signingLock = activeSpend.locks[0];
+      let created = reusableChangeLock;
+      if (!created || created.networkId !== details.networkId || created.level !== signingLock.level) {
+        created = await send({
+          type: 'pqsb:create-lock', level: signingLock.level, networkId: details.networkId,
+          label: `Change vault · Level ${signingLock.level}`,
+        });
+        reusableChangeLock = created;
+      }
+      activeSpend.changeLockId = created.id;
+      activeSpend.changeDestination = created.address;
+      activeSpend.locktime = 500_000_000 + randomIntegerBelow(536_870_912);
+      const built = await send({
+        type: 'pqsb:build-spend',
+        request: {
+          fundingOutputs: activeSpend.inputs.map(({ funding }) => ({ txid: funding.txid, vout: funding.vout, amountSats: funding.value })),
+          locktime: activeSpend.locktime, recipientSats: activeSpend.recipientSats, feeSats: activeSpend.feeSats,
+          destination: activeSpend.destination, changeDestination: activeSpend.changeDestination, networkId: details.networkId,
+        },
+      });
+      activeSpend.changeSats = built.changeSats;
+      activeSpend.txHex = built.txHex;
+    }
     for (let index = 0; index < activeSpend.inputs.length; index += 1) {
       const input = activeSpend.inputs[index];
       if (input.signed) continue;
