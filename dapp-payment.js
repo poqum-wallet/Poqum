@@ -541,7 +541,6 @@ async function initialize() {
     byId('reject-button').hidden = true;
     return;
   }
-  byId('review-disclosure').hidden = false;
   byId('approve-button').textContent = 'Approve & sign';
   updateApproveEnabled(false);
   // Keep the user on the payment review while the fee and spend details load.
