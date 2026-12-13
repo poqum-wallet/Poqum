@@ -261,8 +261,9 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 .home-view .topbar-actions { gap: 8px; }
 .home-view .topbar-icon-button, .home-view .settings-button { width: 38px; height: 38px; border: 1px solid #26243a; border-radius: 12px; color: #c9c7e3; background: #141320; }
 .home-view main { position: relative; flex: 1 1 auto; min-height: 0; padding: 0 16px; overflow: hidden; background: #0a0912; }
-.home-view .balance-card { position: relative; top: auto; height: 176px; min-height: 176px; flex: 0 0 auto; padding: 14px; gap: 0; border: 1px solid rgba(141,107,255,.25); border-radius: 20px; color: #f1efe9; background: linear-gradient(170deg,#1f1d44,#12111f 70%); transform: none; will-change: auto; }
-#home-view[data-refresh-error="true"] .balance-card { border-top-color: rgba(244,118,138,.72); }
+.home-view .balance-card { position: relative; top: auto; height: 176px; min-height: 176px; flex: 0 0 auto; padding: 14px; gap: 0; overflow: hidden; border: 1px solid rgba(141,107,255,.25); border-radius: 20px; color: #f1efe9; background: linear-gradient(170deg,#1f1d44,#12111f 70%); transform: none; will-change: auto; }
+#home-view[data-refresh-error="true"] .balance-card::before { content: ""; position: absolute; z-index: 2; top: 0; right: 0; left: 0; height: 2px; border-radius: 2px; background: linear-gradient(90deg,transparent,#f4768a,transparent); opacity: .75; pointer-events: none; }
+#home-view[data-refresh-error="true"] #total-balance { opacity: .55; }
 .home-view .balance-card:has(.balance-progress:not([hidden])) { height: auto; }
 .home-view .balance-top { height: 24px; flex: 0 0 24px; }
 .home-view .balance-label { color: #8a8ca6; font: 500 11px/14px "JetBrains Mono", ui-monospace, monospace; letter-spacing: .14em; }

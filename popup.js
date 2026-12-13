@@ -1474,7 +1474,9 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
     if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
     if (settingsDrawer.classList.contains('is-open') && !byId('drawer-addresses').hidden) renderDrawerAddresses();
     if (requestId === refreshGeneration && activeNetworkId === historyNetworkId) {
-      setRefreshIndicator(selectedNetworkFailures === 0 ? 'refreshed' : 'failed');
+      const state = selectedNetworkFailures === 0 ? 'refreshed' : 'failed';
+      setRefreshIndicator(state === 'refreshed' && byId('home-view').dataset.refreshIndicatorSuppressed === 'true'
+        ? 'idle' : state);
     }
   } catch {
     if (requestId === refreshGeneration && activeNetworkId === historyNetworkId) {
@@ -2231,7 +2233,13 @@ homeHistorySection.addEventListener('touchmove', (event) => {
 }, { passive: false });
 const finishHistoryPull = () => {
   if (!historyPullActive) return;
-  const shouldRefresh = historyPullDistance >= HISTORY_REFRESH_THRESHOLD && byId('home-view').dataset.refreshState !== 'refreshing';
+  const home = byId('home-view');
+  if (home.dataset.refreshState === 'refreshing') {
+    historyPullActive = false;
+    historyPullDistance = 0;
+    return;
+  }
+  const shouldRefresh = historyPullDistance >= HISTORY_REFRESH_THRESHOLD;
   historyPullActive = false;
   historyPullDistance = 0;
   homeHistorySection.style.transition = '';
