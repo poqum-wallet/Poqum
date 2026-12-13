@@ -400,21 +400,24 @@ async function getPendingDappRequest(message, sender) {
   return { pending: pending ? { requestId: pending.id, kind: pending.kind } : null };
 }
 
-async function disconnectDapp(sender) {
+async function disconnectDapp(message, sender) {
   if (!Number.isInteger(sender.tab?.id) || sender.frameId !== 0 || !/^https?:$/.test(new URL(sender.url).protocol)) {
     throw new Error('Poqum only accepts disconnect requests from a top-level web page.');
   }
+  const expectedConnectionId = typeof message.connectionId === 'string' ? message.connectionId : '';
+  if (!expectedConnectionId) return { disconnected: false };
   const origin = new URL(sender.url).origin;
   let removed = null;
   await updateDappConnections((connections) => {
-    if (connections[sender.tab.id]?.origin === origin) {
+    if (connections[sender.tab.id]?.origin === origin
+      && connections[sender.tab.id]?.connectionId === expectedConnectionId) {
       removed = connections[sender.tab.id];
       delete connections[sender.tab.id];
     }
     return connections;
   });
-  if (removed) await invalidateDappConnectionRequests(sender.tab.id, removed.connectionId);
-  return { disconnected: true };
+  if (removed) await invalidateDappConnectionRequests(sender.tab.id, expectedConnectionId);
+  return { disconnected: Boolean(removed) };
 }
 
 async function finishDappMessage(requestId, result) {
@@ -1534,6 +1537,7 @@ async function createLock(message) {
   if (typeof message.requestId !== 'string') return create();
   return runDappConnectionWrite(async () => {
     await assertDappPaymentConnection(message.requestId);
+    if (walletErasing) throw new Error('The wallet is being erased. Try again after setup is complete.');
     return create();
   });
 }
@@ -1982,7 +1986,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         : message?.type === 'pqsb:dapp-connect-reject'
           ? Promise.resolve(rejectDappConnection(message, sender))
           : message?.type === 'pqsb:dapp-disconnect'
-            ? disconnectDapp(sender)
+            ? disconnectDapp(message, sender)
             : message?.type === 'pqsb:dapp-disconnect-from-wallet'
               ? disconnectDappFromWallet(message, sender)
             : message?.type === 'pqsb:dapp-sign-message'

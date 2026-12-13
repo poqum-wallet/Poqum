@@ -14,6 +14,7 @@ test('confirmed history row refreshes vault balances and persists the confirmed 
   const tx = { txid: 'a'.repeat(64), networkId: 'testnet4', confirmed: false };
   const subtitle = { textContent: 'Just now · Unconfirmed', title: '' };
   const row = {
+    classList: { add() {}, remove() {} },
     setAttribute() {},
     removeAttribute() {},
     querySelector(selector) { return selector === '.history-content span' ? subtitle : null; },

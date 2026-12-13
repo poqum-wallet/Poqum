@@ -46,7 +46,8 @@
   }
 
   function disconnect() {
-    window.postMessage({ target: 'poqum:extension', type: 'disconnect' }, window.location.origin);
+    const connectionId = connectedConnectionId;
+    window.postMessage({ target: 'poqum:extension', type: 'disconnect', connectionId }, window.location.origin);
     return clearConnection();
   }
 

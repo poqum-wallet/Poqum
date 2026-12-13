@@ -1,4 +1,5 @@
 import { isValidSegwitAddress } from './src/bitcoin-address.js';
+import { mergeHistoryPreservingConfirmation } from './src/history-merge.js';
 
 if (new URLSearchParams(location.search).has('fullscreen')) document.body.classList.add('tabbed');
 
@@ -1005,7 +1006,7 @@ async function checkTransactionConfirmation(tx, row, wrap, checkButton = row) {
       // The row status endpoint can confirm before the cached per-vault
       // balance snapshot updates. Refresh balances too, or the balance card
       // and synthetic aggregate pending row keep showing already-confirmed sats.
-      await refreshBalances();
+      void refreshBalances({ networkId, networkOnly: true });
     } else {
       wrap.dataset.checkState = 'waiting';
       wrap.classList.remove('shake');
@@ -1028,7 +1029,11 @@ async function checkTransactionConfirmation(tx, row, wrap, checkButton = row) {
   } finally {
     checkButton.disabled = false;
     row.removeAttribute('aria-busy');
-    if (tx.confirmed && icon) icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+    if (tx.confirmed) {
+      row.classList.remove('pending', 'pending-interactive');
+      row.classList.add('confirmed');
+      if (icon) icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+    }
     if (subtitle && tx.confirmed) setHistorySubtitle(row, transactionTimeLabel(tx) + ' · Confirmed');
     else if (subtitle && !['waiting'].includes(wrap.dataset.checkState)) setHistorySubtitle(row, previousSubtitle);
   }
@@ -1183,8 +1188,8 @@ async function loadLocks() {
   return allLocks;
 }
 
-async function refreshBalances() {
-  const historyNetworkId = activeNetworkId;
+async function refreshBalances({ networkId = activeNetworkId, networkOnly = false } = {}) {
+  const historyNetworkId = networkId;
   const requestId = ++refreshGeneration;
   setRefreshIndicator('refreshing');
   void refreshBitcoinPrice({ force: true });
@@ -1192,7 +1197,7 @@ async function refreshBalances() {
     const lockResult = await sendMessage({ type: 'pqsb:get-locks' });
     if (!lockResult?.ok) throw new Error(lockResult?.error || 'Could not unlock vault records.');
     const locks = lockResult.locks && typeof lockResult.locks === 'object' ? lockResult.locks : {};
-    const lockList = Object.values(locks);
+    const lockList = Object.values(locks).filter((lock) => !networkOnly || lock.networkId === historyNetworkId);
     const results = await Promise.allSettled(lockList.map(async (lock) => {
       const base = apiBases[lock.networkId];
       if (!base) throw new Error(`Unsupported network for ${lock.address}.`);
@@ -1341,7 +1346,7 @@ async function refreshBalances() {
         return [];
       }).filter((tx) => Number.isSafeInteger(tx.amountSats) && tx.amountSats > 0);
       const historyKey = (tx) => `${tx.txid}:${historyDirection(tx)}`;
-      const mergedHistory = new Map(freshActivity.map((tx) => [historyKey(tx), tx]));
+      const mergedHistory = mergeHistoryPreservingConfirmation(freshActivity, previousHistory);
       for (const tx of Array.isArray(previousHistory) ? previousHistory : []) {
         if (!mergedHistory.has(historyKey(tx))) mergedHistory.set(historyKey(tx), {
           ...tx,
