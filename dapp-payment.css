@@ -70,12 +70,17 @@ button:disabled { opacity: .43; cursor: not-allowed; }
 .error-panel { flex: none; padding: 11px; display: grid; gap: 8px; border: 1px solid #f5b83d55; border-radius: 13px; color: #f2d493; background: #f5b83d12; font-size: 12px; }
 .unlock-panel[hidden], .error-panel[hidden], .progress-panel[hidden], .success-panel[hidden], .warning[hidden], [hidden] { display: none !important; }
 .unlock-panel p, .error-panel p { margin: 0; }
-.payment-content.wallet-locked { padding: 0 20px; overflow: hidden; }
+.payment-content.wallet-locked { padding: 0 20px; overflow-y: auto; }
 .payment-content.wallet-locked #unlock-panel { padding-block: 0; }
-.unlock-panel { width: 100%; min-height: 0; flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 14px; padding: 10px 0 18px; }
+.unlock-panel { width: 100%; min-height: 100%; flex: 1 0 auto; display: flex; flex-direction: column; justify-content: safe center; gap: 14px; padding: 10px 0 18px; }
 .unlock-brand { display: flex; flex-direction: column; align-items: center; text-align: center; }
 .unlock-logo { width: 86px; height: 86px; margin-bottom: 14px; overflow: hidden; border-radius: 26px; background: #09080f; box-shadow: 0 0 28px #8d6bff20; }
 .unlock-logo video { width: 100%; height: 100%; display: block; object-fit: cover; transform: scale(1.17); }
+.unlock-logo-poster { display: none; width: 100%; height: 100%; object-fit: cover; }
+@media (prefers-reduced-motion: reduce) {
+  .unlock-logo video { display: none; }
+  .unlock-logo-poster { display: block; }
+}
 .unlock-brand h1 { margin: 0; font-size: 26px; font-weight: 730; letter-spacing: -.045em; line-height: 1.2; }
 .unlock-brand p { max-width: 290px; margin: 7px 0 0; color: #a09eb9; font-size: 13px; line-height: 1.45; }
 .unlock-field { display: flex; flex-direction: column; gap: 7px; }

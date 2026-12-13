@@ -165,6 +165,33 @@ test('disconnect received before the initial connection snapshot invalidates tha
   assert.equal((await harness.window.poqum.getAccounts()).length, 0);
 });
 
+test('approved requestAccounts response protects accounts from a delayed empty snapshot', async () => {
+  const harness = createProvider();
+  harness.connect();
+  await harness.window.poqum.disconnect();
+
+  const request = harness.window.poqum.requestAccounts();
+  const message = harness.sentMessages.at(-1);
+  harness.response(message, { ok: true, accounts: ['tb1qapproved'], networkId: 'testnet4', connectionId: 'connection-2' });
+  assert.deepEqual(Array.from(await request), ['tb1qapproved']);
+
+  harness.emit({ target: 'poqum:page', type: 'connection-state', result: { accounts: [], networkId: null, connectionId: null } });
+  assert.deepEqual(Array.from(await harness.window.poqum.getAccounts()), ['tb1qapproved']);
+});
+
+test('requestAccounts rejects a delayed approval for a connection already revoked', async () => {
+  const harness = createProvider();
+  harness.connect();
+  await harness.window.poqum.disconnect();
+
+  const request = harness.window.poqum.requestAccounts();
+  const message = harness.sentMessages.at(-1);
+  harness.emit({ target: 'poqum:page', type: 'disconnect-from-wallet', connectionId: 'connection-revoked' });
+  harness.response(message, { ok: true, accounts: ['tb1qstale'], networkId: 'testnet4', connectionId: 'connection-revoked' });
+  await assert.rejects(request, /connection was disconnected/);
+  assert.deepEqual(Array.from(await harness.window.poqum.getAccounts()), []);
+});
+
 test('payment requests still work when sessionStorage is unavailable', async () => {
   const harness = createProvider({ storageThrows: true });
   harness.connect();

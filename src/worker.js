@@ -1,6 +1,6 @@
 import { loadPqsbWasm } from './pqsb-wasm.js';
 import { isValidSegwitAddress } from './bitcoin-address.js';
-import { canonicalDappPaymentAddress, dappPaymentResultKey, dappPaymentResultMatches, recoverDappPaymentCommitment, reusableDappPaymentCommitment } from './dapp-payment-id.js';
+import { canonicalDappPaymentAddress, dappPaymentResultKey, dappPaymentResultMatches, dappPaymentResultPointer, isStatusCheckOnly, recoverDappPaymentCommitment, reusableDappPaymentCommitment, updateStatusCheckTimestamp } from './dapp-payment-id.js';
 import { DERIVATION_VERSION, deriveVaultEntropy, keyringFormat, normalizeRecoveryPhrase, seedFromRecoveryPhrase, signIdentityMessage } from './keyring.js';
 
 let corePromise;
@@ -192,6 +192,7 @@ function persistDappPaymentResultAndClear(requestId, pending, result, eraseGener
 }
 
 async function findDappPaymentResult(sender, clientRequestId, payment) {
+  const eraseGeneration = walletEraseGeneration;
   if (typeof clientRequestId !== 'string') return null;
   const origin = new URL(sender.url).origin;
   const stored = await chrome.storage.local.get(DAPP_PAYMENT_RESULTS_KEY);
@@ -200,6 +201,12 @@ async function findDappPaymentResult(sender, clientRequestId, payment) {
     : {};
   const key = dappPaymentResultKey(origin, clientRequestId);
   let item = results[key];
+  if (item && Object.hasOwn(item, 'signedTransactionHex')) {
+    // Older builds stored the replay bytes beside the index. Migrate the
+    // requested record to pointer-only metadata before returning any result.
+    item = dappPaymentResultPointer(item, Number(item.createdAt) || Date.now());
+    await persistRecoveredDappPaymentResult(key, item, eraseGeneration);
+  }
   if (!item || item.origin !== origin) {
     const signedIndexStored = await chrome.storage.local.get(SIGNED_DAPP_REQUESTS_KEY);
     const signedIndex = signedIndexStored[SIGNED_DAPP_REQUESTS_KEY]
@@ -223,9 +230,8 @@ async function findDappPaymentResult(sender, clientRequestId, payment) {
       }
       return null;
     }
-    item = { ...recovered, createdAt: Date.now() };
-    const nextResults = { ...results, [key]: item };
-    await chrome.storage.local.set({ [DAPP_PAYMENT_RESULTS_KEY]: nextResults });
+    item = dappPaymentResultPointer(recovered);
+    await persistRecoveredDappPaymentResult(key, item, eraseGeneration);
   }
   if (!dappPaymentResultMatches(item, payment)) {
     throw new Error('This idempotencyKey was already used for a different payment. Choose a new key.');
@@ -236,6 +242,24 @@ async function findDappPaymentResult(sender, clientRequestId, payment) {
     && lock.spendCommitment.txid === item.txid && lock.spendCommitment.signedTransactionHex);
   if (!signedCommitment) throw new Error('Poqum cannot find the saved signed transaction for this payment key. Keep the payment request key and contact Poqum support.');
   return { ok: true, txid: item.txid, signedTransactionHex: signedCommitment.spendCommitment.signedTransactionHex, delivered: true };
+}
+
+function persistRecoveredDappPaymentResult(key, item, eraseGeneration) {
+  const task = pendingDappWriteQueue.catch(() => {}).then(async () => {
+    if (walletErasing || eraseGeneration !== walletEraseGeneration) {
+      throw new Error('The wallet was erased before this payment recovery could be saved.');
+    }
+    const stored = await chrome.storage.local.get(DAPP_PAYMENT_RESULTS_KEY);
+    if (walletErasing || eraseGeneration !== walletEraseGeneration) {
+      throw new Error('The wallet was erased before this payment recovery could be saved.');
+    }
+    const results = stored[DAPP_PAYMENT_RESULTS_KEY] && typeof stored[DAPP_PAYMENT_RESULTS_KEY] === 'object'
+      ? stored[DAPP_PAYMENT_RESULTS_KEY]
+      : {};
+    await chrome.storage.local.set({ [DAPP_PAYMENT_RESULTS_KEY]: { ...results, [key]: item } });
+  });
+  pendingDappWriteQueue = task;
+  return task;
 }
 
 function runPendingDappAction(kind, requestId, action) {
@@ -396,23 +420,25 @@ async function finishDappMessage(requestId, result) {
   return settlePendingDappRequest(pendingDappMessages, 'message', requestId, result);
 }
 
+async function finishDappPaymentNow(requestId, result, eraseGeneration = walletEraseGeneration) {
+  const pending = pendingDappPayments.get(requestId);
+  if (!pending) return false;
+  if (result?.ok) {
+    // Persist the replay pointer before clearing the pending request so a retry
+    // can always recover the same signed transaction if cleanup or delivery fails.
+    await persistDappPaymentResultAndClear(requestId, pending, result, eraseGeneration);
+    if (pendingDappPayments.get(requestId) !== pending) return false;
+    const finalResult = { ...result, delivered: typeof pending.resolve === 'function' };
+    result.delivered = finalResult.delivered;
+    pendingDappPayments.delete(requestId);
+    pending.resolve?.(finalResult);
+    return true;
+  }
+  return settlePendingDappRequestNow(pendingDappPayments, 'payment', requestId, result);
+}
+
 async function finishDappPayment(requestId, result, eraseGeneration = walletEraseGeneration) {
-  return runPendingDappAction('payment', requestId, async () => {
-    const pending = pendingDappPayments.get(requestId);
-    if (!pending) return false;
-    if (result?.ok) {
-      // Persist the replay pointer before clearing the pending request so a retry
-      // can always recover the same signed transaction if cleanup or delivery fails.
-      await persistDappPaymentResultAndClear(requestId, pending, result, eraseGeneration);
-      if (pendingDappPayments.get(requestId) !== pending) return false;
-      const finalResult = { ...result, delivered: typeof pending.resolve === 'function' };
-      result.delivered = finalResult.delivered;
-      pendingDappPayments.delete(requestId);
-      pending.resolve?.(finalResult);
-      return true;
-    }
-    return settlePendingDappRequestNow(pendingDappPayments, 'payment', requestId, result);
-  });
+  return runPendingDappAction('payment', requestId, () => finishDappPaymentNow(requestId, result, eraseGeneration));
 }
 
 async function hasSignedPaymentCommitment(requestId) {
@@ -639,7 +665,7 @@ async function completeDappPayment(message, sender) {
     ? message.signedTransactionHex.toLowerCase()
     : null;
   if (!signedTransactionHex) throw new Error('Poqum returned an invalid signed transaction.');
-  return runDappConnectionWrite(async () => {
+  return runPendingDappAction('payment', message.requestId, () => runDappConnectionWrite(async () => {
     const pending = pendingDappPayments.get(message.requestId);
     if (!pending) throw new Error('This payment request has expired.');
     const stored = await chrome.storage.session.get(DAPP_CONNECTIONS_KEY);
@@ -656,10 +682,10 @@ async function completeDappPayment(message, sender) {
       && lock.spendCommitment.signedTransactionHex === signedTransactionHex);
     if (!commitment) throw new Error('This signed payment is not recorded in the wallet. Sign it again before returning it to the site.');
     const completion = { ok: true, txid, signedTransactionHex };
-    if (!await finishDappPayment(message.requestId, completion, eraseGeneration)) throw new Error('This payment request has expired.');
+    if (!await finishDappPaymentNow(message.requestId, completion, eraseGeneration)) throw new Error('This payment request has expired.');
     closePendingApprovalWindowFromWalletSurface(pending, sender);
     return { completed: true, delivered: Boolean(completion.delivered) };
-  });
+  }));
 }
 
 async function rejectDappPayment(message, sender) {
@@ -1389,23 +1415,30 @@ async function eraseWallet() {
   if (walletErasing) throw new Error('Wallet erase is already in progress.');
   walletErasing = true;
   walletEraseGeneration += 1;
-  const task = lockWriteQueue.then(async () => {
-    cachedPassphrase = null;
-    cachedKey = null;
-    await pendingDappWriteQueue.catch(() => {});
-    await chrome.storage.local.remove([WALLET_KEY, LOCKS_KEY, HISTORY_KEY, SNAPSHOT_KEY, SIGNED_DAPP_REQUESTS_KEY, DAPP_PAYMENT_RESULTS_KEY]);
+  const previousLockWriteQueue = lockWriteQueue;
+  const task = (async () => {
+    // Drain and clear the connection queue before taking the wallet queue.
+    // Payment signing uses connection -> wallet order, so erase must not hold
+    // the wallet queue while waiting for an in-flight connection operation.
     await updateDappConnections(() => ({}), { allowWhileErasing: true });
-    await chrome.storage.session.remove([SESSION_KEY, DAPP_PENDING_KEY]);
-    for (const requestMap of Object.values(pendingDappMaps)) {
-      for (const [requestId, pending] of requestMap) {
-        requestMap.delete(requestId);
-        pending.resolve?.({ ok: false, error: 'The wallet was erased while this request was pending.' });
-        if (Number.isInteger(pending.windowId)) chrome.windows?.remove?.(pending.windowId).catch(() => {});
+    const eraseTask = previousLockWriteQueue.catch(() => {}).then(async () => {
+      cachedPassphrase = null;
+      cachedKey = null;
+      await pendingDappWriteQueue.catch(() => {});
+      await chrome.storage.local.remove([WALLET_KEY, LOCKS_KEY, HISTORY_KEY, SNAPSHOT_KEY, SIGNED_DAPP_REQUESTS_KEY, DAPP_PAYMENT_RESULTS_KEY]);
+      await chrome.storage.session.remove([SESSION_KEY, DAPP_PENDING_KEY]);
+      for (const requestMap of Object.values(pendingDappMaps)) {
+        for (const [requestId, pending] of requestMap) {
+          requestMap.delete(requestId);
+          pending.resolve?.({ ok: false, error: 'The wallet was erased while this request was pending.' });
+          if (Number.isInteger(pending.windowId)) chrome.windows?.remove?.(pending.windowId).catch(() => {});
+        }
       }
-    }
-    await updatePendingDappBadge(0);
-    return { erased: true };
-  });
+      await updatePendingDappBadge(0);
+      return { erased: true };
+    });
+    return eraseTask;
+  })();
   const guardedTask = task.finally(() => { walletErasing = false; });
   lockWriteQueue = guardedTask.catch(() => {});
   return guardedTask;
@@ -1779,6 +1812,7 @@ async function markSpendSigned(message, sender) {
     throw new Error('Invalid signed spend commitment.');
   }
   const recordCommitment = async () => {
+    if (walletErasing) throw new Error('The wallet is being erased. Try again after setup is complete.');
     const pendingRequest = typeof message.requestId === 'string' ? pendingDappPayments.get(message.requestId) : null;
     if (message.requestId && !pendingRequest) throw new Error('This dApp payment request has expired.');
     if (pendingRequest) {
@@ -1791,6 +1825,7 @@ async function markSpendSigned(message, sender) {
         || (pendingRequest.connectionId && connection.connectionId !== pendingRequest.connectionId)) {
         throw new Error('This site is no longer connected to Poqum. Reconnect before signing its payment.');
       }
+      if (walletErasing) throw new Error('The wallet is being erased. Try again after setup is complete.');
     }
     return updateLocks((locks) => {
     if (typeof message.requestId === 'string') {
@@ -1856,6 +1891,10 @@ async function markBroadcast(message) {
     if (selected.some((lock) => (lock.spentBy || lock.lock?.spent_by)
       && (lock.spentBy || lock.lock?.spent_by) !== txid)) {
       throw new Error('One of these PQSB vaults was already spent by a different transaction.');
+    }
+    if (isStatusCheckOnly(message)) {
+      updateStatusCheckTimestamp(locks, selected.map((lock) => lock.id), message.checkedAt);
+      return { lockIds: selected.map((lock) => lock.id), txid };
     }
     const hasConfirmedStatus = typeof message.confirmed === 'boolean';
     const shouldUpgradeConfirmation = message.confirmed === true

@@ -1538,7 +1538,7 @@ function setStage(stage) {
   byId('send-summary').hidden = stage !== 'review';
   byId('sign-spend').hidden = stage !== 'review';
   byId('retry-submit').hidden = stage !== 'submitting' || !currentSpend?.submissionFailed;
-  byId('start-new-send').hidden = stage !== 'submitting' || !sendRecoveryAvailable;
+  byId('start-new-send').hidden = stage !== 'submitting' || !sendRecoveryAvailable || !currentSpend?.submissionFailed;
   byId('done-send').hidden = stage !== 'broadcast';
   byId('sent-result').hidden = stage !== 'broadcast';
   byId('signing-progress').hidden = !['search', 'submitting'].includes(stage);

@@ -18,6 +18,33 @@ export function dappPaymentResultKey(origin, clientRequestId) {
   return `${origin}:${clientRequestId}`;
 }
 
+export function dappPaymentResultPointer(recovered, createdAt = Date.now()) {
+  return {
+    origin: recovered.origin,
+    clientRequestId: recovered.clientRequestId,
+    address: recovered.address,
+    amountSats: recovered.amountSats,
+    networkId: recovered.networkId,
+    requestId: recovered.requestId,
+    txid: recovered.txid,
+    createdAt,
+  };
+}
+
+export function isStatusCheckOnly(message) {
+  return Number.isSafeInteger(message?.checkedAt) && typeof message?.confirmed !== 'boolean';
+}
+
+export function updateStatusCheckTimestamp(locks, lockIds, checkedAt) {
+  if (!Number.isSafeInteger(checkedAt)) return;
+  for (const id of lockIds) {
+    const commitment = locks[id]?.spendCommitment;
+    if (commitment && checkedAt > Number(commitment.lastStatusCheckAt || 0)) {
+      commitment.lastStatusCheckAt = checkedAt;
+    }
+  }
+}
+
 export function recoverDappPaymentCommitment(entries, { origin, clientRequestId, payment }) {
   const matching = entries
     .map(([, lock]) => lock.spendCommitment)

@@ -183,7 +183,6 @@ async function prepareReview() {
   byId('amount-block').hidden = false;
   byId('details-card').hidden = false;
   byId('warning').hidden = !firstPaymentToRecipient;
-  byId('review-disclosure').hidden = true;
   byId('progress-panel').hidden = true;
   byId('success-panel').hidden = true;
   byId('approve-button').hidden = false;
@@ -543,9 +542,11 @@ async function initialize() {
     return;
   }
   byId('review-disclosure').hidden = false;
-  byId('network-fee').textContent = 'Not checked';
-  byId('approve-button').textContent = 'Review payment';
-  updateApproveEnabled(true);
+  byId('approve-button').textContent = 'Approve & sign';
+  updateApproveEnabled(false);
+  // Keep the user on the payment review while the fee and spend details load.
+  // This is preparation for the single approval screen, not a separate review step.
+  void prepareReview();
 }
 
 byId('approve-button').addEventListener('click', () => {

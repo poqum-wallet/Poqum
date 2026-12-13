@@ -204,6 +204,12 @@
       requestState.reject(new Error(message.result?.error || 'The wallet request failed.'));
       return;
     }
+    if (requestState.method === 'requestAccounts'
+      && message.result?.connectionId
+      && revokedConnectionIds.has(message.result.connectionId)) {
+      requestState.reject(new Error('This wallet connection was disconnected. Connect again to continue.'));
+      return;
+    }
     if ((requestState.method === 'sendBitcoin' || requestState.method === 'sendTransfer')
       && requestState.params.automaticIdempotencyKey && requestState.params.idempotencyKey) {
       const { autoRetryStorageKey, idempotencyKey } = requestState.params;
@@ -223,6 +229,7 @@
       });
       return;
     }
+    initialConnectionSnapshotInvalidated = true;
     connectedAccounts = Array.isArray(message.result.accounts) ? message.result.accounts : [];
     connectedNetwork = message.result.networkId || null;
     connectedConnectionId = message.result.connectionId || null;
