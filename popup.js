@@ -563,7 +563,7 @@ function showBalanceStatus(message, success = false) {
   status.textContent = message;
   status.className = `balance-status${success ? ' ok' : ''}`;
 }
-function setRefreshIndicator(state, { preserveError = false } = {}) {
+function setRefreshIndicator(state, { preserveError = false, showChecking = true } = {}) {
   const indicatorGeneration = ++refreshIndicatorGeneration;
   const dot = byId('drawer-network-dot');
   if (dot) {
@@ -579,10 +579,12 @@ function setRefreshIndicator(state, { preserveError = false } = {}) {
   peek.style.top = `${byId('balance-card').offsetHeight + 8}px`;
   retry.style.top = peek.style.top;
   home.dataset.refreshState = state;
+  if (state === 'refreshing' && !showChecking) home.dataset.refreshIndicatorSuppressed = 'true';
+  else delete home.dataset.refreshIndicatorSuppressed;
   delete home.dataset.refreshPullReady;
   if (state === 'failed') home.dataset.refreshError = 'true';
   else if (state === 'refreshing' || state === 'refreshed' || !preserveError) delete home.dataset.refreshError;
-  peek.hidden = !['refreshing', 'refreshed'].includes(state);
+  peek.hidden = !['refreshing', 'refreshed'].includes(state) || (state === 'refreshing' && !showChecking);
   retry.hidden = state !== 'failed';
   text.textContent = state === 'refreshing'
     ? `Checking ${activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4'}…`
@@ -1226,11 +1228,12 @@ function renderVaults() {
   renderBalance();
 }
 
-async function loadLocks() {
+async function loadLocks({ isCurrent = () => true } = {}) {
   const [lockResult, stored] = await Promise.all([
     sendMessage({ type: 'pqsb:get-locks' }),
     chrome.storage.local.get([HISTORY_KEY, SNAPSHOT_KEY]),
   ]);
+  if (!isCurrent()) return allLocks;
   if (!lockResult?.ok) throw new Error(lockResult?.error || 'Could not unlock vault records.');
   const saved = lockResult.locks && typeof lockResult.locks === 'object' && !Array.isArray(lockResult.locks) ? lockResult.locks : {};
   allLocks = Object.values(saved).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
@@ -1242,7 +1245,7 @@ async function loadLocks() {
   return allLocks;
 }
 
-async function refreshBalances({ networkId = activeNetworkId, networkOnly = false } = {}) {
+async function refreshBalances({ networkId = activeNetworkId, networkOnly = false, showChecking = true } = {}) {
   historyWheelGeneration += 1;
   window.clearTimeout(historyWheelTimer);
   historyWheelTimer = 0;
@@ -1256,7 +1259,7 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
   const requestId = ++refreshGeneration;
   const refreshController = new AbortController();
   const refreshTimeout = setTimeout(() => refreshController.abort(), 20_000);
-  setRefreshIndicator('refreshing');
+  setRefreshIndicator('refreshing', { showChecking });
   void refreshBitcoinPrice({ force: true });
   try {
     const lockResult = await sendMessageWithTimeout(
@@ -1474,7 +1477,10 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       setRefreshIndicator(selectedNetworkFailures === 0 ? 'refreshed' : 'failed');
     }
   } catch {
-    if (requestId === refreshGeneration && activeNetworkId === historyNetworkId) setRefreshIndicator('failed');
+    if (requestId === refreshGeneration && activeNetworkId === historyNetworkId) {
+      setRefreshIndicator('failed');
+      await loadLocks({ isCurrent: () => requestId === refreshGeneration && activeNetworkId === historyNetworkId }).catch(() => {});
+    }
   } finally {
     clearTimeout(refreshTimeout);
   }
@@ -2174,7 +2180,12 @@ byId('visibility-toggle').addEventListener('click', () => {
   renderHistory();
 });
 byId('home-refresh-button').addEventListener('click', () => {
-  if (byId('home-view').dataset.refreshState !== 'refreshing') void refreshBalances();
+  const home = byId('home-view');
+  if (home.dataset.refreshState === 'refreshing') {
+    if (home.dataset.refreshIndicatorSuppressed === 'true') setRefreshIndicator('refreshing');
+    return;
+  }
+  void refreshBalances();
 });
 const homeHistorySection = document.querySelector('.home-view .history-section');
 const HISTORY_REFRESH_THRESHOLD = 48;
@@ -2183,7 +2194,15 @@ let historyPullStartY = 0;
 let historyPullDistance = 0;
 let historyPullActive = false;
 homeHistorySection.addEventListener('touchstart', (event) => {
-  if (byId('home-view').dataset.refreshState === 'refreshing' || homeHistorySection.scrollTop > 0) return;
+  const home = byId('home-view');
+  if (home.dataset.refreshState === 'refreshing') {
+    historyPullStartY = event.touches[0]?.clientY ?? Number.NaN;
+    historyPullDistance = 0;
+    historyPullActive = home.dataset.refreshIndicatorSuppressed === 'true'
+      && homeHistorySection.scrollTop <= 0 && Number.isFinite(historyPullStartY);
+    return;
+  }
+  if (homeHistorySection.scrollTop > 0) return;
   historyPullStartY = event.touches[0]?.clientY ?? Number.NaN;
   historyPullDistance = 0;
   historyPullActive = Number.isFinite(historyPullStartY);
@@ -2192,6 +2211,12 @@ homeHistorySection.addEventListener('touchmove', (event) => {
   if (!historyPullActive || homeHistorySection.scrollTop > 0) return;
   const delta = (event.touches[0]?.clientY ?? historyPullStartY) - historyPullStartY;
   if (delta <= 0) return;
+  const home = byId('home-view');
+  if (home.dataset.refreshState === 'refreshing') {
+    if (home.dataset.refreshIndicatorSuppressed === 'true') setRefreshIndicator('refreshing');
+    historyPullActive = false;
+    return;
+  }
   historyPullDistance = delta;
   event.preventDefault();
   byId('home-refresh-retry').hidden = true;
@@ -2223,9 +2248,33 @@ const finishHistoryPull = () => {
 homeHistorySection.addEventListener('touchend', finishHistoryPull, { passive: true });
 homeHistorySection.addEventListener('touchcancel', finishHistoryPull, { passive: true });
 homeHistorySection.addEventListener('wheel', (event) => {
-  // At the top of the history card, a downward mouse-wheel gesture means
+  // At the top of the history card, an upward mouse-wheel gesture means
   // "pull to refresh". Let ordinary scrolling work once the list has moved.
-  if (event.deltaY >= 0 || homeHistorySection.scrollTop > 0 || byId('home-view').dataset.refreshState === 'refreshing') return;
+  const home = byId('home-view');
+  if (home.dataset.refreshState === 'refreshing') {
+    if (home.dataset.refreshIndicatorSuppressed === 'true' && event.deltaY < 0 && homeHistorySection.scrollTop <= 0) {
+      setRefreshIndicator('refreshing');
+    }
+    return;
+  }
+  if (event.deltaY >= 0 || homeHistorySection.scrollTop > 0) {
+    if (historyWheelTimer) {
+      window.clearTimeout(historyWheelTimer);
+      historyWheelTimer = 0;
+      historyWheelDistance = 0;
+      historyWheelGeneration += 1;
+      homeHistorySection.style.transition = '';
+      homeHistorySection.style.transform = '';
+      if (home.dataset.refreshState === 'pulling') {
+        home.dataset.refreshState = 'idle';
+        delete home.dataset.refreshPullReady;
+        byId('home-refresh-peek').hidden = true;
+        byId('home-refresh-peek-text').textContent = '';
+        byId('home-refresh-retry').hidden = true;
+      }
+    }
+    return;
+  }
   event.preventDefault();
   const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE
     ? Math.abs(event.deltaY) * 16
@@ -2236,7 +2285,6 @@ homeHistorySection.addEventListener('wheel', (event) => {
   byId('home-refresh-retry').hidden = true;
   byId('home-refresh-live').textContent = '';
   const refreshPeek = byId('home-refresh-peek');
-  const home = byId('home-view');
   home.dataset.refreshState = 'pulling';
   home.dataset.refreshPullReady = String(historyWheelDistance >= HISTORY_WHEEL_REFRESH_THRESHOLD);
   refreshPeek.hidden = false;
@@ -2248,7 +2296,8 @@ homeHistorySection.addEventListener('wheel', (event) => {
   historyWheelTimer = window.setTimeout(() => {
     if (gestureGeneration !== historyWheelGeneration) return;
     historyWheelTimer = 0;
-    const shouldRefresh = historyWheelDistance >= HISTORY_WHEEL_REFRESH_THRESHOLD && home.dataset.refreshState !== 'refreshing';
+    const shouldRefresh = historyWheelDistance >= HISTORY_WHEEL_REFRESH_THRESHOLD
+      && home.dataset.refreshState !== 'refreshing' && homeHistorySection.scrollTop <= 0;
     historyWheelDistance = 0;
     homeHistorySection.style.transition = '';
     homeHistorySection.style.transform = '';
@@ -3372,12 +3421,12 @@ async function initializeWalletContent() {
   const locks = await loadLocks();
   void refreshConnectedDappBadge();
   if (dappPaymentRequestId) {
-    if (locks.length) void refreshBalances().catch(() => {});
+    if (locks.length) void refreshBalances({ showChecking: false }).catch(() => {});
     else renderHistory();
     await openDappPaymentReview();
   } else {
     showView('home');
-    if (locks.length) await refreshBalances();
+    if (locks.length) await refreshBalances({ showChecking: false });
     else renderHistory();
     await resumeQrCameraAfterPermission();
   }

@@ -286,7 +286,7 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 #home-view[data-refresh-state="pulling"][data-refresh-pull-ready="true"] .home-refresh-peek svg { animation: home-refresh-blink 1.1s infinite; }
 #home-view[data-refresh-state="failed"] .home-refresh-peek { color: #f4768a; pointer-events: auto; cursor: pointer; }
 #home-refresh-retry { appearance: none; }
-#home-view[data-refresh-state="refreshing"] .history-section,
+#home-view[data-refresh-state="refreshing"]:not([data-refresh-indicator-suppressed="true"]) .history-section,
 #home-view[data-refresh-state="refreshed"] .history-section,
 #home-view[data-refresh-state="failed"] .history-section { transform: translateY(40px); }
 @keyframes home-refresh-blink { 0%,86%,100% { transform: scaleY(1); } 92% { transform: scaleY(.1); } }
