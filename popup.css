@@ -251,6 +251,70 @@ html.sidepanel .transaction-dialog { right: auto; left: 0; width: min(380px, 100
 .transaction-detail-txid button svg,.transaction-detail-explorer svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .transaction-detail-explorer { height: 48px; margin-top: 8px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid #34305a; border-radius: 14px; color: #cfc8ff; background: #1f1c36; font-size: 15px; font-weight: 600; text-decoration: none; }
 .transaction-detail-explorer:hover { background: #282443; }
+
+/* Home refresh design: fixed balance card with an independently scrolling history sheet. */
+html:has(.home-view:not([hidden])) { overflow: hidden; }
+html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { background: #0a0912; }
+.home-view { min-height: 0; background: #0a0912; }
+.home-view .topbar { height: 62px; padding: 0 16px; background: #0a0912; }
+.home-view .brand-icon { width: 34px; height: 34px; }
+.home-view .topbar-actions { gap: 8px; }
+.home-view .topbar-icon-button, .home-view .settings-button { width: 38px; height: 38px; border: 1px solid #26243a; border-radius: 12px; color: #c9c7e3; background: #141320; }
+.home-view main { position: relative; flex: 1 1 auto; min-height: 0; padding: 0 16px; overflow: hidden; background: #0a0912; }
+.home-view .balance-card { position: relative; top: auto; height: 176px; min-height: 176px; flex: 0 0 auto; padding: 14px; gap: 0; overflow: hidden; border: 1px solid rgba(141,107,255,.25); border-radius: 20px; color: #f1efe9; background: linear-gradient(170deg,#1f1d44,#12111f 70%); transform: none; will-change: auto; }
+#home-view[data-refresh-error="true"] .balance-card::before { content: ""; position: absolute; z-index: 2; top: 0; right: 0; left: 0; height: 2px; border-radius: 2px; background: linear-gradient(90deg,transparent,#f4768a,transparent); opacity: .75; pointer-events: none; }
+#home-view[data-refresh-error="true"] #total-balance { opacity: .55; }
+.home-view .balance-card:has(.balance-progress:not([hidden])) { height: auto; }
+.home-view .balance-top { height: 24px; flex: 0 0 24px; }
+.home-view .balance-label { color: #8a8ca6; font: 500 11px/14px "JetBrains Mono", ui-monospace, monospace; letter-spacing: .14em; }
+.home-view .balance-network-pill { height: 24px; padding: 0 10px; gap: 6px; border-color: rgba(251,191,36,.35); color: #f2b84b; background: rgba(251,191,36,.10); font-size: 12px; }
+.home-view .balance-amount { height: 64px; flex: 0 0 64px; margin-top: 4px; gap: 0; }
+.home-view .balance-card h1 { height: 42px; gap: 8px; color: #f1efe9; font-size: 34px; font-weight: 700; letter-spacing: -.025em; line-height: 42px; }
+.home-view .balance-unit-toggle { color: #8a8ca6; font-size: 14px; }
+.home-view .balance-fiat { min-height: 20px; color: #8a8ca6; font-size: 12.5px; line-height: 20px; }
+.home-view .balance-actions { height: 44px; flex: 0 0 44px; margin-top: 12px; gap: 10px; }
+.home-view .balance-action { height: 44px; padding: 0 14px; gap: 8px; border: 1px solid #26243a; border-radius: 12px; color: #f1efe9; background: #141320; font-size: 14px; font-weight: 600; }
+.home-view .balance-action:first-child { border: 0; color: #f1efe9; background: linear-gradient(135deg,#6f78ff,#8d5cf0); box-shadow: none; }
+.home-view .balance-action svg { width: 18px; height: 18px; }
+.home-view .balance-progress { margin-top: 12px; }
+.home-view .balance-details { margin-top: 10px; }
+.home-view .pending-detail { color: #8a8ca6; }
+.home-view .pending-detail strong, .home-view .pending-caption { font-size: 12px; }
+.home-refresh-peek { position: absolute; z-index: 3; top: 184px; right: 0; left: 0; height: 40px; padding: 0; display: flex; align-items: center; justify-content: center; gap: 10px; border: 0; color: #a9a7d6; background: transparent; font: inherit; opacity: 1; pointer-events: none; transition: opacity .2s ease; }
+.home-refresh-peek[hidden] { display: none; }
+.home-refresh-peek svg { width: 46px; height: 22px; transform-origin: center; }
+#home-view[data-refresh-state="refreshing"] .home-refresh-peek svg { animation: home-refresh-blink 1.1s infinite; }
+#home-view[data-refresh-state="pulling"][data-refresh-pull-ready="true"] .home-refresh-peek svg { animation: home-refresh-blink 1.1s infinite; }
+#home-view[data-refresh-state="failed"] .home-refresh-peek { color: #f4768a; pointer-events: auto; cursor: pointer; }
+#home-refresh-retry { appearance: none; }
+#home-view[data-refresh-state="refreshing"]:not([data-refresh-indicator-suppressed="true"]) .history-section,
+#home-view[data-refresh-state="refreshed"] .history-section,
+#home-view[data-refresh-state="failed"] .history-section { transform: translateY(40px); }
+@keyframes home-refresh-blink { 0%,86%,100% { transform: scaleY(1); } 92% { transform: scaleY(.1); } }
+.home-view .history-section { min-height: 0; flex: 1 1 auto; margin: 14px -16px 0; padding: 6px 16px 16px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; border-top: 1px solid #1d1b30; border-radius: 24px 24px 0 0; background: #0c0b15; box-shadow: 0 -12px 28px rgba(0,0,0,.5); transition: transform .45s cubic-bezier(.34,1.56,.64,1); }
+.home-view .history-section::-webkit-scrollbar { display: none; }
+.home-view .history-sheet-handle { width: 100%; height: 22px; flex: 0 0 22px; margin: 0 auto 6px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 0; background: transparent; cursor: pointer; }
+.home-view .history-sheet-handle span { width: 36px; height: 4px; display: block; border-radius: 2px; background: #34305a; }
+.home-view .section-title { position: static; margin: 0; padding: 0 2px 6px; background: transparent; }
+.home-view .section-title h2 { color: #f1efe9; font-size: 16px; font-weight: 600; letter-spacing: -.02em; }
+.home-view .history-list { padding: 0 0 16px; gap: 8px; }
+.home-view .history-group-label { margin: 10px 0 6px 2px; color: #8a8ca6; font: 500 11px/16px "JetBrains Mono", ui-monospace, monospace; letter-spacing: .14em; }
+.home-view .history-group { gap: 6px; }
+.home-view .history-item { min-height: 50px; padding: 0 12px; gap: 12px; border-color: #1f1d33; border-radius: 14px; background: #12111d; }
+.home-view .history-check-wrap { padding: 2px; border-radius: 16px; }
+.home-view .history-check-wrap .history-item { min-height: 50px; padding: 0 10px; border-radius: 14px; }
+.home-view .history-icon { width: 34px; height: 34px; border-radius: 10px; }
+.home-view .history-icon svg { width: 16px; height: 16px; }
+.home-view .history-content { gap: 0; }
+.home-view .history-content strong { font-size: 14px; line-height: 17px; }
+.home-view .history-content span { font-size: 12px; line-height: 16px; }
+.home-view .history-value { gap: 0; }
+.home-view .history-amount { font-size: 14px; line-height: 17px; }
+.home-view .history-usd { font-size: 12px; line-height: 16px; }
+.home-view .history-item:not(.confirmed) .history-state { font-size: 10px; }
+@media (max-width: 360px) {
+  .home-view .topbar { padding-right: 12px; padding-left: 12px; }
+}
 .history-empty { min-height: 240px; flex: 1; padding: 0 12px 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #f4f3ff; text-align: center; }
 .history-empty[hidden] { display: none; }
 .history-empty-art { position: relative; width: 220px; height: 96px; margin-bottom: 6px; display: flex; align-items: center; justify-content: center; }
