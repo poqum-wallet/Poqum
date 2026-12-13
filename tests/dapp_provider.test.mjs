@@ -191,6 +191,59 @@ test('disconnect waits for the initial snapshot and cancels a pending connection
   assert.deepEqual(Array.from(await harness.window.poqum.getAccounts()), []);
 });
 
+test('a later approved connection is not revoked by a delayed pre-disconnect snapshot', async () => {
+  const harness = createProvider();
+  await harness.window.poqum.disconnect();
+
+  const request = harness.window.poqum.requestAccounts();
+  const connectionRequest = harness.sentMessages.at(-1);
+  harness.response(connectionRequest, {
+    ok: true,
+    accounts: ['tb1qnew'],
+    networkId: 'testnet4',
+    connectionId: 'connection-new',
+  });
+  assert.deepEqual(Array.from(await request), ['tb1qnew']);
+
+  harness.emit({
+    target: 'poqum:page',
+    type: 'connection-state',
+    result: { accounts: ['tb1qnew'], networkId: 'testnet4', connectionId: 'connection-new' },
+  });
+  assert.equal(harness.sentMessages.filter((message) => message.type === 'disconnect').length, 0);
+  assert.deepEqual(Array.from(await harness.window.poqum.getAccounts()), ['tb1qnew']);
+});
+
+test('connection state and listeners cannot mutate the provider account cache', async () => {
+  const harness = createProvider();
+  const sourceAccounts = ['tb1qconnected'];
+  let emittedAccounts;
+  harness.window.poqum.on('accountsChanged', (accounts) => {
+    emittedAccounts = accounts;
+    accounts.push('tb1qlistener-mutation');
+  });
+  harness.emit({
+    target: 'poqum:page',
+    type: 'connection-state',
+    result: { accounts: sourceAccounts, networkId: 'testnet4', connectionId: 'connection-1' },
+  });
+  sourceAccounts.push('tb1qmessage-mutation');
+  emittedAccounts.push('tb1qexternal-mutation');
+  assert.deepEqual(Array.from(await harness.window.poqum.getAccounts()), ['tb1qconnected']);
+});
+
+test('requestAccounts responses cannot mutate the provider account cache', async () => {
+  const harness = createProvider();
+  harness.emit({ target: 'poqum:page', type: 'connection-state', result: { accounts: [] } });
+  const request = harness.window.poqum.requestAccounts();
+  const outgoing = harness.sentMessages.at(-1);
+  const accounts = ['tb1qapproved'];
+  harness.response(outgoing, { ok: true, accounts, networkId: 'testnet4', connectionId: 'connection-1' });
+  assert.deepEqual(Array.from(await request), ['tb1qapproved']);
+  accounts.push('tb1qmessage-mutation');
+  assert.deepEqual(Array.from(await harness.window.poqum.getAccounts()), ['tb1qapproved']);
+});
+
 test('approved requestAccounts response protects accounts from a delayed empty snapshot', async () => {
   const harness = createProvider();
   const request = harness.window.poqum.requestAccounts();
