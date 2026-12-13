@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mergeHistoryPreservingConfirmation } from '../src/history-merge.js';
+import { mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from '../src/history-merge.js';
 
 test('refresh keeps a confirmation already established by a transaction status check', () => {
   const fresh = [{
@@ -17,6 +17,7 @@ test('refresh keeps a confirmation already established by a transaction status c
   assert.equal(merged.blockHeight, 900);
   assert.equal(merged.blockTime, 1_700_000_000);
   assert.equal(merged.firstSeen, 123);
+  assert.equal(merged.confirmationNeedsRecheck, true);
 });
 
 test('fresh confirmation data replaces stale pending state and metadata', () => {
@@ -28,4 +29,28 @@ test('fresh confirmation data replaces stale pending state and metadata', () => 
   assert.equal(merged.confirmed, true);
   assert.equal(merged.blockHeight, 901);
   assert.equal(merged.firstSeen, 456);
+});
+
+test('authoritative pending status clears cached confirmation after a reorg', () => {
+  const cached = mergeHistoryPreservingConfirmation(
+    [{ txid: 'tx-reorg', direction: 'received', confirmed: false, blockHeight: 0, blockTime: 0 }],
+    [{ txid: 'tx-reorg', direction: 'received', confirmed: true, blockHeight: 900, blockTime: 1_700_000_000 }],
+  ).get('tx-reorg:received');
+
+  const reconciled = reconcileConfirmationStatus(cached, { confirmed: false });
+
+  assert.equal(reconciled.confirmed, false);
+  assert.equal(reconciled.blockHeight, 0);
+  assert.equal(reconciled.blockTime, 0);
+  assert.equal('confirmationNeedsRecheck' in reconciled, false);
+});
+
+test('failed or inconclusive reorg recheck preserves cached confirmation', () => {
+  const cached = { txid: 'tx-reorg', confirmed: true, blockHeight: 900, blockTime: 1_700_000_000, confirmationNeedsRecheck: true };
+
+  const reconciled = reconcileConfirmationStatus(cached, {});
+
+  assert.equal(reconciled.confirmed, true);
+  assert.equal(reconciled.blockHeight, 900);
+  assert.equal(reconciled.blockTime, 1_700_000_000);
 });

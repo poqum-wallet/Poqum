@@ -12,7 +12,9 @@
   let connectedNetwork = null;
   let connectedConnectionId = null;
   let connectionStateReady = false;
+  let connectionStateReceived = false;
   let initialConnectionSnapshotInvalidated = false;
+  let deferredDisconnect = false;
   let connectionHandshakeTimer = null;
   const initialAccountRequests = [];
 
@@ -47,7 +49,19 @@
 
   function disconnect() {
     const connectionId = connectedConnectionId;
-    window.postMessage({ target: 'poqum:extension', type: 'disconnect', connectionId }, window.location.origin);
+    const shouldDeferConnectionRevoke = !connectionStateReceived;
+    const requestIds = [...pending.entries()]
+      .filter(([, requestState]) => requestState.method === 'requestAccounts')
+      .map(([id]) => id);
+    if (connectionId || requestIds.length) {
+      window.postMessage({
+        target: 'poqum:extension',
+        type: 'disconnect',
+        ...(connectionId ? { connectionId } : {}),
+        requestIds,
+      }, window.location.origin);
+    }
+    deferredDisconnect = shouldDeferConnectionRevoke;
     return clearConnection();
   }
 
@@ -182,6 +196,19 @@
     if (event.source !== window || event.origin !== window.location.origin) return;
     const message = event.data;
     if (message?.target === 'poqum:page' && message.type === 'connection-state') {
+      connectionStateReceived = true;
+      if (deferredDisconnect) {
+        deferredDisconnect = false;
+        if (typeof message.result?.connectionId === 'string' && message.result.connectionId) {
+          window.postMessage({
+            target: 'poqum:extension',
+            type: 'disconnect',
+            connectionId: message.result.connectionId,
+            requestIds: [],
+          }, window.location.origin);
+        }
+        return;
+      }
       if (initialConnectionSnapshotInvalidated) return;
       if (message.result?.connectionId && revokedConnectionIds.has(message.result.connectionId)) return;
       connectedAccounts = Array.isArray(message.result?.accounts) ? message.result.accounts : [];

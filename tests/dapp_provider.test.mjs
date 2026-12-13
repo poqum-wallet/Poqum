@@ -166,6 +166,31 @@ test('disconnect received before the initial connection snapshot invalidates tha
   assert.equal((await harness.window.poqum.getAccounts()).length, 0);
 });
 
+test('disconnect waits for the initial snapshot and cancels a pending connection request', async () => {
+  const harness = createProvider();
+  const request = harness.window.poqum.requestAccounts();
+  const rejected = assert.rejects(request, /connection request was cancelled/i);
+  harness.triggerHandshakeTimeout();
+  const pendingRequest = harness.sentMessages.at(-1);
+  assert.equal(pendingRequest.method, 'requestAccounts');
+
+  await harness.window.poqum.disconnect();
+  await rejected;
+  const cancellation = harness.sentMessages.at(-1);
+  assert.equal(cancellation.type, 'disconnect');
+  assert.deepEqual(Array.from(cancellation.requestIds), [pendingRequest.id]);
+  assert.equal('connectionId' in cancellation, false);
+
+  harness.emit({
+    target: 'poqum:page',
+    type: 'connection-state',
+    result: { accounts: ['tb1qold'], networkId: 'testnet4', connectionId: 'connection-old' },
+  });
+  const deferredRevocation = harness.sentMessages.at(-1);
+  assert.equal(deferredRevocation.connectionId, 'connection-old');
+  assert.deepEqual(Array.from(await harness.window.poqum.getAccounts()), []);
+});
+
 test('approved requestAccounts response protects accounts from a delayed empty snapshot', async () => {
   const harness = createProvider();
   const request = harness.window.poqum.requestAccounts();

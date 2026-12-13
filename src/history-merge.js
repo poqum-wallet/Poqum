@@ -15,6 +15,22 @@ export function mergeHistoryPreservingConfirmation(freshHistory, previousHistory
       blockHeight: Number(transaction.blockHeight || previous?.blockHeight || 0),
       blockTime: Number(transaction.blockTime || previous?.blockTime || 0),
       firstSeen: previous?.firstSeen || transaction.firstSeen || 0,
+      confirmationNeedsRecheck: previous?.confirmed === true && transaction.confirmed !== true,
     }];
   }));
+}
+
+export function reconcileConfirmationStatus(transaction, status) {
+  const updated = { ...transaction };
+  if (status?.confirmed === true || Number(status?.block_height) > 0) {
+    updated.confirmed = true;
+    updated.blockHeight = Number(status.block_height || updated.blockHeight || 0);
+    updated.blockTime = Number(status.block_time || 0);
+  } else if (updated.confirmationNeedsRecheck && status?.confirmed === false) {
+    updated.confirmed = false;
+    updated.blockHeight = 0;
+    updated.blockTime = 0;
+  }
+  delete updated.confirmationNeedsRecheck;
+  return updated;
 }

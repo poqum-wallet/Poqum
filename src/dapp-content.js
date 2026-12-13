@@ -56,7 +56,11 @@
     if (!message || message.target !== 'poqum:extension') return;
 
     if (message.type === 'disconnect') {
-      chrome.runtime.sendMessage({ type: 'pqsb:dapp-disconnect', connectionId: message.connectionId }).catch(() => {});
+      chrome.runtime.sendMessage({
+        type: 'pqsb:dapp-disconnect',
+        connectionId: message.connectionId,
+        requestIds: Array.isArray(message.requestIds) ? message.requestIds : [],
+      }).catch(() => {});
       return;
     }
     if (message.type !== 'request' || typeof message.id !== 'string') return;

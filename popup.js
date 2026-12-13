@@ -1,5 +1,5 @@
 import { isValidSegwitAddress } from './src/bitcoin-address.js';
-import { mergeHistoryPreservingConfirmation } from './src/history-merge.js';
+import { mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from './src/history-merge.js';
 
 if (new URLSearchParams(location.search).has('fullscreen')) document.body.classList.add('tabbed');
 
@@ -1351,16 +1351,16 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
         if (!mergedHistory.has(historyKey(tx))) mergedHistory.set(historyKey(tx), {
           ...tx,
           firstSeen: tx.firstSeen || (tx.confirmed ? 0 : Date.now()),
+          confirmationNeedsRecheck: false,
         });
       }
-      const missingPending = [...mergedHistory.values()].filter((tx) => !tx.confirmed && !byTxid.has(tx.txid)).slice(0, 10);
-      await Promise.allSettled(missingPending.map(async (tx) => {
+      const needsStatusCheck = [...mergedHistory.values()].filter((tx) => tx.confirmationNeedsRecheck
+        || (!tx.confirmed && !byTxid.has(tx.txid))).slice(0, 20);
+      await Promise.allSettled(needsStatusCheck.map(async (tx) => {
         const status = await fetchJsonWithTimeout(`${apiBases[historyNetworkId]}/tx/${encodeURIComponent(tx.txid)}/status`, 7_000, 'cached transaction status');
-        if (isConfirmedStatus(status)) {
-          tx.confirmed = true;
-          tx.blockTime = Number(status.block_time || 0);
-        }
+        Object.assign(tx, reconcileConfirmationStatus(tx, status));
       }));
+      for (const tx of mergedHistory.values()) delete tx.confirmationNeedsRecheck;
       activity = [...mergedHistory.values()]
         .sort((a, b) => transactionSortTime(b) - transactionSortTime(a))
         .slice(0, 10);
@@ -3203,8 +3203,9 @@ async function initialize() {
       const stored = await chrome.storage.session.get(DAPP_PENDING_KEY);
       const requests = stored[DAPP_PENDING_KEY] && typeof stored[DAPP_PENDING_KEY] === 'object' ? stored[DAPP_PENDING_KEY] : {};
       pending = currentRequestId
-        ? requests[currentRequestId] || null
-        : Object.values(requests).sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0))[0] || null;
+        ? (requests[currentRequestId]?.requesterUnavailable ? null : requests[currentRequestId]) || null
+        : Object.values(requests).filter((request) => !request?.requesterUnavailable && !request?.invalidated)
+          .sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0))[0] || null;
       if (pending && !pending.requestId) pending = { requestId: pending.id, kind: pending.kind };
       if (!pending && workerError && currentRequestId) throw workerError;
     }
