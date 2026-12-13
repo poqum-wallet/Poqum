@@ -778,8 +778,12 @@ function availableReceiveLock(locks) {
     && Number(lock.balance?.confirmed || 0) + Number(lock.balance?.unconfirmed || 0) === 0);
 }
 
+function countsTowardTotalBalance(lock) {
+  return !lock.spentBy && !lock.lock?.spent_by && !lock.spendCommitment;
+}
+
 function persistNetworkState(locks, networkId, history = undefined) {
-  const networkLocks = Object.values(locks).filter((lock) => lock.networkId === networkId);
+  const networkLocks = Object.values(locks).filter((lock) => lock.networkId === networkId && countsTowardTotalBalance(lock));
   const confirmed = networkLocks.reduce((sum, lock) => sum + Number(lock.balance?.confirmed || 0), 0);
   const unconfirmed = networkLocks.reduce((sum, lock) => sum + Number(lock.balance?.unconfirmed || 0), 0);
   const previous = networkSnapshots[networkId] || {};
@@ -806,13 +810,16 @@ function renderBalance() {
     byId('balance-network-label').textContent = activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4';
   }
   const snapshot = networkSnapshots[activeNetworkId];
-  const allLocksChecked = currentLocks.length > 0 && currentLocks.every((lock) => lock.balance?.checkedAt);
-  const confirmed = !allLocksChecked && Number.isFinite(Number(snapshot?.confirmed))
+  const balanceLocks = currentLocks.filter(countsTowardTotalBalance);
+  const hasExcludedLocks = balanceLocks.length !== currentLocks.length;
+  const allLocksChecked = balanceLocks.length > 0 && balanceLocks.every((lock) => lock.balance?.checkedAt);
+  const useSnapshot = !hasExcludedLocks && !allLocksChecked;
+  const confirmed = useSnapshot && Number.isFinite(Number(snapshot?.confirmed))
     ? Number(snapshot.confirmed)
-    : currentLocks.reduce((sum, lock) => sum + Number(lock.balance?.confirmed || 0), 0);
-  const pending = !allLocksChecked && Number.isFinite(Number(snapshot?.unconfirmed))
+    : balanceLocks.reduce((sum, lock) => sum + Number(lock.balance?.confirmed || 0), 0);
+  const pending = useSnapshot && Number.isFinite(Number(snapshot?.unconfirmed))
     ? Number(snapshot.unconfirmed)
-    : currentLocks.reduce((sum, lock) => sum + Number(lock.balance?.unconfirmed || 0), 0);
+    : balanceLocks.reduce((sum, lock) => sum + Number(lock.balance?.unconfirmed || 0), 0);
   const total = confirmed + pending;
   byId('total-balance').textContent = balanceHidden
     ? '••••••••'
