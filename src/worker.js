@@ -1,6 +1,7 @@
 import { loadPqsbWasm } from './pqsb-wasm.js';
 import { isValidSegwitAddress } from './bitcoin-address.js';
 import { canonicalDappPaymentAddress, dappPaymentResultKey, dappPaymentResultMatches, dappPaymentResultPointer, isStatusCheckOnly, recoverDappPaymentCommitment, reusableDappPaymentCommitment, updateStatusCheckTimestamp } from './dapp-payment-id.js';
+import { isCurrentDappPaymentConnection } from './dapp-payment-authority.js';
 import { DERIVATION_VERSION, deriveVaultEntropy, keyringFormat, normalizeRecoveryPhrase, seedFromRecoveryPhrase, signIdentityMessage } from './keyring.js';
 
 let corePromise;
@@ -1478,12 +1479,27 @@ function updateLocks(mutator) {
   return updateWallet((wallet) => mutator(wallet.vaults, wallet));
 }
 
+async function assertDappPaymentConnection(requestId) {
+  await restorePendingDappRequests();
+  const pending = pendingDappPayments.get(requestId);
+  if (!pending) throw new Error('This dApp payment request has expired.');
+  const stored = await chrome.storage.session.get(DAPP_CONNECTIONS_KEY);
+  const connections = stored[DAPP_CONNECTIONS_KEY] && typeof stored[DAPP_CONNECTIONS_KEY] === 'object'
+    ? stored[DAPP_CONNECTIONS_KEY]
+    : {};
+  const connection = connections[pending.tabId];
+  if (!isCurrentDappPaymentConnection(pending, connection)) {
+    throw new Error('This site is no longer connected to Poqum. Reconnect before continuing its payment.');
+  }
+  return pending;
+}
+
 function toHex(bytes) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 async function createLock(message) {
-  return updateWallet(async (wallet) => {
+  const create = () => updateWallet(async (wallet) => {
     if (!wallet.seed) throw new Error('This wallet has no recovery keyring. Create a new wallet with a recovery phrase to make PQSB vaults.');
     const index = wallet.nextIndex;
     if (index >= 0x7fffffff) throw new Error('This wallet has reached its PQSB vault derivation limit.');
@@ -1514,6 +1530,11 @@ async function createLock(message) {
     };
     wallet.vaults[id] = { ...metadata, lock: generated.lock };
     return metadata;
+  });
+  if (typeof message.requestId !== 'string') return create();
+  return runDappConnectionWrite(async () => {
+    await assertDappPaymentConnection(message.requestId);
+    return create();
   });
 }
 
@@ -1716,6 +1737,7 @@ async function getLockInfo(message) {
 }
 
 async function signSpend(message) {
+  if (typeof message.requestId === 'string') await assertDappPaymentConnection(message.requestId);
   const locks = await getLocks();
   const inputs = message.inputs;
   if (!Array.isArray(inputs) || inputs.length < 1 || inputs.length > 16) {
@@ -1776,7 +1798,7 @@ async function signSpend(message) {
     throw new Error('The change address does not match the saved PQSB change vault. Review the spend again.');
   }
   const core = await (corePromise ??= loadPqsbWasm());
-  return core.run({
+  const signed = await core.run({
     action: 'sign-spend',
     lockData: lock,
     networkId,
@@ -1793,6 +1815,15 @@ async function signSpend(message) {
     maxTries: Number(message.maxTries || 25_000),
     maxFeeSats: Number(message.maxFeeSats || 20_000),
   });
+  if (typeof message.requestId === 'string') await assertDappPaymentConnection(message.requestId);
+  return signed;
+}
+
+async function buildSpend(message) {
+  if (typeof message.requestId === 'string') await assertDappPaymentConnection(message.requestId);
+  const built = await (corePromise ??= loadPqsbWasm()).then((core) => core.run({ action: 'build-spend', ...message.request }));
+  if (typeof message.requestId === 'string') await assertDappPaymentConnection(message.requestId);
+  return { ...built };
 }
 
 async function markSpendSigned(message, sender) {
@@ -2027,7 +2058,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       : message?.type === 'pqsb:get-lock-info'
         ? getLockInfo(message)
       : message?.type === 'pqsb:build-spend'
-        ? (async () => ({ ... (await (corePromise ??= loadPqsbWasm())).run({ action: 'build-spend', ...message.request }) }))()
+        ? buildSpend(message)
       : message?.type === 'pqsb:mark-broadcast'
         ? markBroadcast(message)
         : message?.type === 'pqsb:update-lock-state'

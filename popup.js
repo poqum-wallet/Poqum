@@ -1002,7 +1002,10 @@ async function checkTransactionConfirmation(tx, row, wrap, checkButton = row) {
         : entry);
       await chrome.storage.local.set({ [HISTORY_KEY]: byNetwork });
       activity = activity.map((entry) => entry.txid === tx.txid ? tx : entry);
-      window.setTimeout(renderHistory, 1_200);
+      // The row status endpoint can confirm before the cached per-vault
+      // balance snapshot updates. Refresh balances too, or the balance card
+      // and synthetic aggregate pending row keep showing already-confirmed sats.
+      await refreshBalances();
     } else {
       wrap.dataset.checkState = 'waiting';
       wrap.classList.remove('shake');

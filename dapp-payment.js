@@ -291,6 +291,7 @@ async function signAndReturn() {
       if (!created || created.networkId !== details.networkId || created.level !== signingLock.level) {
         created = await send({
           type: 'pqsb:create-lock', level: signingLock.level, networkId: details.networkId,
+          requestId,
           label: `Change vault · Level ${signingLock.level}`,
         });
         reusableChangeLock = created;
@@ -300,6 +301,7 @@ async function signAndReturn() {
       activeSpend.locktime = 500_000_000 + randomIntegerBelow(536_870_912);
       const built = await send({
         type: 'pqsb:build-spend',
+        requestId,
         request: {
           fundingOutputs: activeSpend.inputs.map(({ funding }) => ({ txid: funding.txid, vout: funding.vout, amountSats: funding.value })),
           locktime: activeSpend.locktime, recipientSats: activeSpend.recipientSats, feeSats: activeSpend.feeSats,
@@ -316,6 +318,7 @@ async function signAndReturn() {
         if (cancelRequested) return;
         const signed = await send({
           type: 'pqsb:sign-spend', lockId: input.lock.id,
+          requestId,
           inputs: activeSpend.inputs.map(({ lock, funding }) => ({ lockId: lock.id, txid: funding.txid, vout: funding.vout, amountSats: funding.value })),
           inputIndex: index, amountSats: input.funding.value, recipientSats: activeSpend.recipientSats,
           feeSats: activeSpend.feeSats, destination: activeSpend.destination,
