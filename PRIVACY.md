@@ -15,8 +15,26 @@ password. The password is kept in session storage while the wallet is unlocked
 and is not saved as a persistent wallet setting. Balance snapshots and the
 Bitcoin price are cached locally to display recent information.
 
+To recover an approved dApp payment after a restart, Poqum also stores a local
+lookup record containing the dApp origin, payment key, recipient, amount,
+network, and transaction ID outside the encrypted wallet. The signed
+transaction bytes remain in the encrypted wallet. Someone with access to this
+browser profile's extension storage can read the lookup record.
+
 The extension does not send your recovery phrase, wallet password, private
 keys, or backup files to Poqum or to the service providers listed below.
+
+## dApp connections
+
+The extension injects its provider automatically into HTTPS pages and local
+development pages at `http://localhost` and `http://127.0.0.1`; public HTTP
+pages are not supported.
+Sites can detect Poqum and request a connection without first opening the
+browser toolbar popup. A site receives no wallet information unless you approve
+its connection request. If approved, Poqum shares one fresh receiving address
+on the selected Bitcoin network. Sites can use public blockchain data to learn
+activity associated with that address. Payment and signature requests require
+separate approval. The extension does not keep a server-side connection log.
 
 ## Network requests and service providers
 
@@ -25,6 +43,11 @@ estimates and recovery searches can fall back to **Blockstream Esplora** when
 Mempool.space is unavailable or rate-limited. These services receive the
 Bitcoin addresses being queried and normal request information, such as your
 IP address. Recovery searches query derived addresses one by one.
+
+When you review a dApp payment, Poqum checks loaded vault addresses on the
+selected network with these explorers to prepare the spend. This can disclose
+those queried addresses and your IP address before you approve or reject the
+payment. Rejecting the request cannot undo a lookup that has already happened.
 
 The extension requests the Bitcoin-to-USD price from **CoinGecko**. That
 request asks for the general Bitcoin price; it does not include your wallet

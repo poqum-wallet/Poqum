@@ -23,10 +23,23 @@
     "service_worker": "src/worker.js",
     "type": "module"
   },
+  "content_scripts": [
+    {
+      "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["src/dapp-content.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["src/dapp-provider.js"],
+      "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"]
+    }
+  ],
   "side_panel": {
     "default_path": "sidepanel.html"
   },
-  "permissions": ["storage", "sidePanel", "alarms"],
+  "permissions": ["storage", "sidePanel", "alarms", "activeTab", "scripting"],
   "optional_permissions": ["clipboardRead"],
   "host_permissions": ["https://mempool.space/*", "https://blockstream.info/*", "https://api.coingecko.com/*"],
   "content_security_policy": {
