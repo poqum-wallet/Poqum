@@ -16,5 +16,10 @@ export function chooseDappPaymentInputs(locks, amountSats, { estimateFee, suppor
     const fee = estimateFee(selected);
     if (total >= amountSats + fee + 546) return { locks: selected, total, fee };
   }
+  const allSpendable = spendable.slice(0, MAX_DAPP_PAYMENT_INPUTS);
+  const allSpendableTotal = allSpendable.reduce((sum, lock) => sum + lock.confirmedUtxos[0].value, 0);
+  if (allSpendable.length > 1 && allSpendableTotal >= amountSats + estimateFee(allSpendable) + 546) {
+    throw new Error('These funded vaults can’t be combined for one payment. A single vault must cover the amount, fee, and change.');
+  }
   throw new Error(`There isn’t enough confirmed money in compatible vaults within the ${MAX_DAPP_PAYMENT_INPUTS}-input limit for this payment and its fee.`);
 }

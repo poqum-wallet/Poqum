@@ -1,6 +1,8 @@
 const $ = (id) => document.getElementById(id);
 let provider = null;
 let connectedAddress = '';
+let busyAction = '';
+const completedSteps = { access: false, identity: false, payment: false, blind: false };
 const paymentRetryKeys = new Map();
 
 function safeRetryKeyGet(key) {
@@ -39,34 +41,97 @@ function renderProvider() {
   provider = discoverProvider();
   const dot = $('provider-dot');
   const label = $('provider-label');
-  const detail = $('provider-detail');
   dot.className = `status-dot ${provider ? 'online' : 'offline'}`;
+  $('provider-pill').classList.toggle('online', !!provider);
   label.textContent = provider ? `${provider.name} provider detected` : 'No compatible wallet provider found';
-  detail.textContent = provider
-    ? 'Ready to send a connection request. The wallet will ask you to approve access.'
-    : 'Reload the unpacked extension at chrome://extensions, open Poqum from this tab’s toolbar, then select Refresh here.';
-  $('connect').disabled = !provider;
-  $('sign-message').disabled = !connectedAddress;
-  $('send').disabled = !provider || !connectedAddress;
-  $('try-blind-signing').disabled = !provider;
+  $('connect').disabled = !provider || !!busyAction;
+  $('connect').classList.toggle('connected', !!connectedAddress);
+  $('connect-label').textContent = busyAction === 'connect' ? 'Waiting for approval in Poqum…' : connectedAddress ? 'Connected' : 'Connect Poqum';
+  $('sign-message').textContent = busyAction === 'sign' ? 'Waiting for approval in Poqum…' : completedSteps.identity ? 'Sign again' : 'Sign message';
+  $('message-label').hidden = completedSteps.identity;
+  $('send-label').textContent = busyAction === 'payment' ? 'Waiting for approval in Poqum…' : completedSteps.payment ? 'Request again' : 'Request payment';
+  $('try-blind-signing').textContent = busyAction === 'blind' ? 'Sending unreadable request…' : completedSteps.blind ? 'Try again' : 'Try blind signing';
+  for (const id of ['connect', 'sign-message', 'send', 'try-blind-signing']) $(id).classList.toggle('busy', !!busyAction && busyAction === ({ connect: 'connect', 'sign-message': 'sign', send: 'payment', 'try-blind-signing': 'blind' })[id]);
+  $('sign-message').disabled = !connectedAddress || !!busyAction;
+  $('send').disabled = !provider || !connectedAddress || !!busyAction;
+  $('try-blind-signing').disabled = !provider || !connectedAddress || !!busyAction;
+  setCardState('access-card', 'access-status', false, completedSteps.access);
+  setCardState('identity-card', 'identity-status', !connectedAddress, completedSteps.identity);
+  setCardState('payment-card', 'payment-status', !connectedAddress, completedSteps.payment);
+  setCardState('blind-card', 'blind-status', !connectedAddress, completedSteps.blind);
 }
 
 function log(message, data) {
-  $('result-message').textContent = message;
-  const output = $('result-data');
-  output.hidden = data === undefined;
-  output.textContent = data === undefined ? '' : JSON.stringify(data, (_, value) => typeof value === 'bigint' ? value.toString() : value, 2);
+  const list = $('request-log');
+  const row = document.createElement('div');
+  row.className = 'log-row';
+  const time = document.createElement('time');
+  time.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  const tag = document.createElement('strong');
+  if (/blocked|blind signing/i.test(message)) {
+    tag.className = 'bad';
+    tag.textContent = 'blocked';
+  } else if (/transaction|payment/i.test(message)) {
+    tag.className = /reject|fail|error/i.test(message) ? 'warn' : 'ok';
+    tag.textContent = 'payment';
+  } else if (/signature|message signed/i.test(message)) {
+    tag.className = /reject|fail|error/i.test(message) ? 'warn' : 'ok';
+    tag.textContent = 'sign';
+  } else if (/address access|connected|disconnect/i.test(message)) {
+    tag.className = /reject|fail|error/i.test(message) ? 'warn' : 'ok';
+    tag.textContent = /disconnect/i.test(message) ? 'disconnect' : 'connect';
+  } else {
+    tag.className = 'info';
+    tag.textContent = 'request';
+  }
+  const text = document.createElement('span');
+  text.textContent = message;
+  row.append(time, tag, text);
+  list.prepend(row);
+  while (list.children.length > 8) list.lastElementChild.remove();
+  if (/address access was approved/i.test(message)) completedSteps.access = true;
+  if (/message signature returned/i.test(message)) completedSteps.identity = true;
+  if (/signed transaction returned|wallet returned a payment result/i.test(message)) completedSteps.payment = true;
+  if (/blind signing was blocked/i.test(message)) completedSteps.blind = true;
+  renderProvider();
+}
+
+function setCardState(cardId, chipId, locked, done) {
+  const card = $(cardId);
+  const chip = $(chipId);
+  if (!card || !chip) return;
+  card.classList.toggle('locked', locked);
+  card.classList.toggle('done', done);
+  chip.hidden = !locked && !done;
+  chip.className = `chip${done ? ' ok' : ''}${locked ? ' mute' : ''}`;
+  chip.textContent = done ? '✓ Done' : locked ? 'Locked' : '';
 }
 
 function renderConnection(accounts = []) {
   connectedAddress = Array.isArray(accounts) ? (accounts[0] || '') : '';
-  $('account-address').textContent = connectedAddress;
-  $('account-row').hidden = !connectedAddress;
+  $('wallet-address').textContent = connectedAddress ? shortenAddress(connectedAddress) : 'Not connected. Connect Poqum to begin.';
+  $('wallet-label').textContent = connectedAddress ? 'CONNECTED ADDRESS' : 'WALLET';
+  $('wallet-dot').classList.toggle('on', !!connectedAddress);
+  $('wallet-dot').hidden = !connectedAddress;
+  $('disconnect').hidden = !connectedAddress;
+  completedSteps.access = !!connectedAddress;
+  if (!connectedAddress) {
+    completedSteps.identity = false;
+    completedSteps.payment = false;
+    completedSteps.blind = false;
+  }
+  renderProvider();
+}
+
+function shortenAddress(address) {
+  return address.length > 18 ? `${address.slice(0, 10)}…${address.slice(-5)}` : address;
 }
 
 async function connect() {
   renderProvider();
-  if (!provider) return log('No provider is available.');
+  if (!provider || busyAction) return log('No provider is available.');
+  busyAction = 'connect';
+  renderProvider();
   try {
     let accounts;
     if (typeof provider.api.requestAccounts === 'function') {
@@ -85,12 +150,17 @@ async function connect() {
     log('Wallet connected. Address access was approved.', { provider: provider.name, address });
   } catch (error) {
     log(error instanceof Error ? error.message : 'Connection request failed.');
+  } finally {
+    busyAction = '';
+    renderProvider();
   }
 }
 
 async function signMessage() {
   renderProvider();
-  if (!provider || !connectedAddress) return;
+  if (!provider || !connectedAddress || busyAction) return;
+  busyAction = 'sign';
+  renderProvider();
   const message = $('message').value;
   try {
     let result;
@@ -99,19 +169,30 @@ async function signMessage() {
       result = await provider.api.request('signMessage', { address: connectedAddress, message });
       if (result?.status === 'error') throw new Error(result.error?.message || 'Signature was rejected.');
     } else throw new Error('Message signing is not supported by this provider.');
+    const signature = typeof result === 'string' ? result : result?.signature;
+    $('signature-result').textContent = `✓  Signature returned${typeof signature === 'string' && signature.length > 8 ? ` · ${signature.slice(0, 4)}…${signature.slice(-4)}` : ''}`;
+    $('signature-result').hidden = false;
+    completedSteps.identity = true;
+    renderProvider();
     log('Message signature returned.', result);
   } catch (error) {
+    $('signature-result').hidden = true;
     log(error instanceof Error ? error.message : 'Message signing failed.');
+  } finally {
+    busyAction = '';
+    renderProvider();
   }
 }
 
 async function sendPayment() {
   renderProvider();
-  if (!provider || !connectedAddress) return;
+  if (!provider || !connectedAddress || busyAction) return;
   const submittedRecipient = $('recipient').value.trim();
   const recipient = canonicalRecipientForRetry(submittedRecipient);
   const amount = Number($('amount').value);
   if (!recipient || !Number.isSafeInteger(amount) || amount < 1) return log('Enter a recipient and a positive whole number of sats.');
+  busyAction = 'payment';
+  renderProvider();
   try {
     const retryKeyStorage = `poqum-payment-retry:${recipient}:${amount}`;
     let idempotencyKey = safeRetryKeyGet(retryKeyStorage);
@@ -126,43 +207,59 @@ async function sendPayment() {
       if (result?.status === 'error') throw new Error(result.error?.message || 'Payment was rejected.');
     } else throw new Error('Payments are not supported by this provider.');
     if (safeRetryKeyGet(retryKeyStorage) === idempotencyKey) safeRetryKeyRemove(retryKeyStorage);
+    $('payment-fields').hidden = true;
+    $('payment-result').textContent = '✓  Signed transaction returned';
+    $('payment-result').hidden = false;
+    completedSteps.payment = true;
+    renderProvider();
     log(result?.signedTransactionHex
       ? 'Signed transaction returned to the dApp. It can now broadcast it.'
       : 'Wallet returned a payment result.', result);
   } catch (error) {
     log(error instanceof Error ? error.message : 'Payment request failed.');
+  } finally {
+    busyAction = '';
+    renderProvider();
   }
 }
 
 async function tryBlindSigning() {
   renderProvider();
-  if (!provider) return log('No wallet provider is available.');
+  if (!provider || !connectedAddress || busyAction) return log('No wallet provider is available.');
+  busyAction = 'blind';
+  renderProvider();
   const rawData = '0x9f3a21c97b84e0d1c5a6f2b97e3d40a18c6b5f7249d0e3a1b86c4f5d2e07a9b1';
-  const status = $('blind-signing-status');
   const label = $('blind-blocked-copy');
   try {
     await provider.api.request('signPsbt', { psbtHex: rawData });
-    status.textContent = 'This wallet unexpectedly accepted unreadable signing data.';
     label.textContent = 'Unexpected response · review wallet behavior';
+    $('blind-blocked-label').hidden = false;
+    $('blind-not-tested').hidden = true;
     log('The wallet returned from the blind-signing request.', { method: 'signPsbt' });
   } catch (error) {
-    status.textContent = 'Poqum blocked the request here. No signing popup opened and nothing was signed.';
+    completedSteps.blind = true;
     label.textContent = 'Unreadable request · blocked';
+    $('blind-blocked-label').hidden = false;
+    $('blind-not-tested').hidden = true;
+    completedSteps.blind = true;
+    $('try-blind-signing').textContent = 'Try again';
     log(error instanceof Error ? error.message : 'Blind signing was blocked.', {
       method: 'signPsbt',
       payload: rawData,
       result: 'Rejected in the dApp provider; no wallet approval was requested.',
     });
   }
-  status.hidden = false;
+  busyAction = '';
+  renderProvider();
 }
 
 $('connect').addEventListener('click', connect);
 $('sign-message').addEventListener('click', signMessage);
 $('send').addEventListener('click', sendPayment);
 $('try-blind-signing').addEventListener('click', tryBlindSigning);
-$('refresh-provider').addEventListener('click', renderProvider);
-$('clear-log').addEventListener('click', () => log('No wallet request made yet.'));
+$('clear-log').addEventListener('click', () => {
+  $('request-log').replaceChildren();
+});
 $('disconnect').addEventListener('click', async () => {
   if (typeof provider?.api?.disconnect !== 'function') {
     return log('This wallet provider does not support disconnecting from the page.');

@@ -41,3 +41,13 @@ test('dApp payment planner ignores committed vaults when selecting inputs', () =
   const plan = chooseDappPaymentInputs(locks, 1_000, { estimateFee, supportsMulti });
   assert.deepEqual(plan.locks.map((lock) => lock.id), ['available']);
 });
+
+test('planner explains when funded legacy vaults cannot be combined', () => {
+  const legacyLock = (id, value) => ({ id, confirmedUtxos: [{ value }] });
+  const locks = [legacyLock('legacy-a', 1_000), legacyLock('legacy-b', 1_000)];
+
+  assert.throws(
+    () => chooseDappPaymentInputs(locks, 1_000, { estimateFee, supportsMulti: () => false }),
+    /These funded vaults can’t be combined for one payment\./,
+  );
+});

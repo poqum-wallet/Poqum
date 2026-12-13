@@ -240,7 +240,7 @@ async function prepareReview() {
     updateApproveEnabled(true);
   } catch (error) {
     spend = null;
-    byId('network-fee').textContent = 'Unavailable';
+    byId('network-fee').textContent = 'Not estimated';
     showReviewError(error instanceof Error ? error.message : 'Could not prepare this payment.', true);
   }
 }
