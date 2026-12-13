@@ -4,3 +4,8 @@ export function isCurrentDappPaymentConnection(pending, connection) {
     && connection.origin === pending.origin
     && connection.connectionId === pending.connectionId);
 }
+
+export function isLiveDappPaymentRequester(pending, connections) {
+  return typeof pending?.resolve === 'function'
+    && isCurrentDappPaymentConnection(pending, connections?.[pending.tabId]);
+}

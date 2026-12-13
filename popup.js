@@ -1,5 +1,6 @@
 import { isValidSegwitAddress } from './src/bitcoin-address.js';
 import { mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from './src/history-merge.js';
+import { isSupportedDappUrl } from './src/dapp-origin.js';
 
 if (new URLSearchParams(location.search).has('fullscreen')) document.body.classList.add('tabbed');
 
@@ -11,7 +12,7 @@ async function injectDappProviderForActiveTab() {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!Number.isInteger(tab?.id)) throw new Error('No active browser tab was found.');
-    if (!/^https?:\/\//i.test(tab.url || '')) return;
+    if (!isSupportedDappUrl(tab.url || '')) return;
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['src/dapp-content.js'] });
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', files: ['src/dapp-provider.js'] });
     const [check] = await chrome.scripting.executeScript({

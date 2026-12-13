@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isCurrentDappPaymentConnection } from '../src/dapp-payment-authority.js';
+import { isCurrentDappPaymentConnection, isLiveDappPaymentRequester } from '../src/dapp-payment-authority.js';
 import { createDappConnectionWriteQueue } from '../src/dapp-connection-queue.js';
 
 const pending = { origin: 'https://shop.example', connectionId: 'connection-1' };
@@ -26,6 +26,19 @@ test('rejects legacy pending requests without a connection identity', () => {
     { origin: pending.origin },
     { origin: pending.origin, connectionId: 'connection-1' },
   ), false);
+});
+
+test('only delivers a replay to the original requester while its exact connection is live', () => {
+  const requester = { ...pending, tabId: 7, resolve() {} };
+  assert.equal(isLiveDappPaymentRequester(requester, {
+    7: { origin: requester.origin, connectionId: requester.connectionId },
+  }), true);
+  assert.equal(isLiveDappPaymentRequester(requester, {
+    7: { origin: requester.origin, connectionId: 'revoked-connection' },
+  }), false);
+  assert.equal(isLiveDappPaymentRequester({ ...requester, resolve: null }, {
+    7: { origin: requester.origin, connectionId: requester.connectionId },
+  }), false);
 });
 
 test('a same-key replay and disconnect have one serialized authorization order', async () => {
@@ -61,4 +74,30 @@ test('a failed connection write does not block later disconnects', async () => {
   let disconnected = false;
   await queue.run(() => { disconnected = true; });
   assert.equal(disconnected, true);
+});
+
+test('connection readers observe the previous state when approval cleanup fails', async () => {
+  const queue = createDappConnectionWriteQueue();
+  let connection = 'previous';
+  let releaseCleanup;
+  let announceWrite;
+  const writeStarted = new Promise((resolve) => { announceWrite = resolve; });
+  const cleanupCanFinish = new Promise((resolve) => { releaseCleanup = resolve; });
+
+  const approval = queue.run(async () => {
+    connection = 'new';
+    announceWrite();
+    try {
+      await cleanupCanFinish;
+      throw new Error('pending cleanup failed');
+    } catch (error) {
+      connection = 'previous';
+      throw error;
+    }
+  });
+  await writeStarted;
+  const reader = queue.run(() => connection);
+  releaseCleanup();
+  await assert.rejects(approval, /pending cleanup failed/);
+  assert.equal(await reader, 'previous');
 });
