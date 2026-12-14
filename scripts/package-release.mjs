@@ -47,8 +47,8 @@ firefoxManifest.sidebar_action = {
 };
 firefoxManifest.browser_specific_settings = {
   gecko: {
-    id: 'poqum-wallet@nick-1979.github.io',
-    strict_min_version: '140.0',
+    id: 'id@poqum-wallet.github.io',
+    strict_min_version: '150.0',
     data_collection_permissions: { required: ['financialAndPaymentInfo'] },
   },
 };

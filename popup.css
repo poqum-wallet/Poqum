@@ -27,6 +27,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .security-eyebrow { display: none; }
 .security-hero h1 { margin: 0; color: #f4f3ff; font-size: 23px; line-height: 1.2; letter-spacing: -.035em; }
 .security-hero > p:last-child { max-width: 290px; margin: 7px 0 0; color: #a09eb9; font-size: 12px; line-height: 1.45; }
+.security-hero > #unlock-description.is-error { color: #f4768a; }
 .security-field { display: flex; flex-direction: column; gap: 6px; }
 .security-hero + .security-field { margin-top: 5px; }
 .security-field label { color: #8d8fa8; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
@@ -69,6 +70,19 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .security-text-button:hover { color: #d7d5f0; }
 .security-footnote { margin: auto 0 0; padding-top: 2px; color: #77758e; font-size: 10px; line-height: 1.45; text-align: center; }
 .unlock-panel { justify-content: center; padding-top: 20px; padding-bottom: 24px; }
+.unlock-actions { width: 100%; display: flex; align-items: center; gap: 10px; }
+.unlock-actions .security-primary { min-width: 0; flex: 1 1 auto; margin: 0; }
+.fingerprint-button { width: 54px; height: 54px; flex: 0 0 54px; display: grid; place-items: center; border: 1px solid #4a4a8a; border-radius: 16px; color: #b9a6ff; background: #141320; transition: border-color .15s, color .15s, box-shadow .15s; }
+.fingerprint-button:hover:not(:disabled) { border-color: #b9a6ff; }
+.fingerprint-button:disabled { cursor: wait; }
+.fingerprint-button svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.fingerprint-button[data-state="scanning"] { animation: fingerprint-pulse 1.2s ease-out infinite; }
+.fingerprint-button[data-state="success"] { border-color: #34d39999; color: #34d399; }
+.fingerprint-button[data-state="failed"] { border-color: #f4768a99; color: #f4768a; }
+.fingerprint-login-status { min-height: 36px; margin: -1px 0 0; color: #8a8ca6; font-size: 13px; line-height: 18px; text-align: center; }
+.fingerprint-login-status[data-state="success"] { color: #34d399; }
+.fingerprint-login-status[data-state="failed"] { color: #f4768a; }
+@keyframes fingerprint-pulse { 50% { border-color: #b9a6ff; box-shadow: 0 0 0 4px #b9a6ff20, 0 0 22px #b9a6ff24; } }
 .security-dialog { position: fixed; top: auto; right: auto; bottom: 0; left: 50%; width: min(380px, 100vw); max-width: none; margin: 0; padding: 12px 20px 22px; transform: translateX(-50%); border: 1px solid #34324f; border-bottom: 0; border-radius: 22px 22px 0 0; color: #f4f3ff; background: #151421; box-shadow: 0 -12px 50px #0008; }
 html.fullscreen .security-dialog { left: 50%; width: min(380px, 100vw); transform: translateX(-50%); }
 html.sidepanel .security-dialog { left: 0; width: min(380px, 100vw); transform: none; }
@@ -1164,25 +1178,38 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 .drawer-backup-scroll{gap:12px}
 .drawer-settings-scroll{gap:10px}
 .drawer-section-label{flex:none;color:#8b89a6;font-size:12px;font-weight:500;padding:0 4px}
-.drawer-security-card{padding:4px 14px 14px}
+.drawer-security-card{padding:4px 14px 14px;gap:0}
 .drawer-card-divider{height:1px;margin:0;background:#ffffff12}
 .drawer-auto-lock-row{flex:none}
-.drawer-switch{position:relative;width:46px;height:28px;min-height:28px;flex:none;margin-left:auto;padding:0;border:0;border-radius:14px;background:#3a3858;box-shadow:none;transition:background .15s}
-.drawer-switch::after{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;content:"";transition:left .15s}
+.drawer-switch{position:relative;width:44px;height:26px;min-height:26px;flex:none;margin-left:auto;padding:0;border:0;border-radius:13px;background:#3a3858;box-shadow:none;transition:background .15s}
+.drawer-switch::after{position:absolute;top:4px;left:4px;width:18px;height:18px;border-radius:50%;background:#fff;content:"";transition:left .15s}
 .drawer-switch.enabled{background:#6366f1}
-.drawer-switch.enabled::after{left:21px}
-.drawer-auto-lock-options{display:flex;flex-direction:column;gap:8px;opacity:1;transition:opacity .15s}
-.drawer-auto-lock-options.disabled{opacity:.4;pointer-events:none}
-.drawer-auto-lock-options>span{color:#8b89a6;font-size:12px}
-.drawer-auto-lock-times{display:flex;gap:6px}
-.drawer-auto-lock-times button{height:34px;min-height:34px;flex:1;margin:0;padding:0 3px;border:1px solid #ffffff17;border-radius:12px;color:#c9c7e3;background:#0e0d1a;box-shadow:none;font-size:12px;font-weight:500}
-.drawer-auto-lock-times button.active{border-color:#818cf8;color:#f4f3ff;background:#818cf82e}
+.drawer-switch.enabled::after{left:22px}
+.drawer-fingerprint-row { min-height: 62px; height: auto; gap: 12px; }
+.drawer-fingerprint-row > svg { width: 22px; height: 22px; flex: 0 0 22px; stroke-width: 1.8; }
+.drawer-fingerprint-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.drawer-fingerprint-copy strong { font-size: 16px; font-weight: 600; line-height: 20px; }
+.drawer-fingerprint-copy small { color: #8a8ca6; font-size: 12px; font-weight: 400; line-height: 17px; white-space: nowrap; }
+.drawer-switch#drawer-fingerprint-toggle { background: #2a2940; }
+.drawer-switch#drawer-fingerprint-toggle.enabled { background: #6366f1; }
+.drawer-auto-lock-options{max-height:90px;overflow:hidden;display:flex;flex-direction:column;opacity:1;transition:max-height .3s ease,opacity .25s ease}
+.drawer-auto-lock-options.disabled{max-height:0;opacity:0;pointer-events:none}
+.drawer-auto-lock-options>span{margin:2px 0 8px;color:#8a8ca6;font-size:13px}
+.drawer-auto-lock-times{display:flex;gap:8px;padding-bottom:12px}
+.drawer-auto-lock-times button{height:36px;min-height:36px;flex:1;margin:0;padding:0 3px;border:1px solid #26243a;border-radius:11px;color:#f1efe9;background:#0f0e1a;box-shadow:none;font-size:13px;font-weight:600}
+.drawer-auto-lock-times button.active{border-color:#6f78ff;color:#f1efe9;background:#272a52}
 .drawer-row{height:48px;min-height:48px;width:100%;margin:0;padding:0;display:flex;align-items:center;gap:14px;border:0;border-radius:0;color:#f4f3ff;background:none;box-shadow:none;text-align:left;font-size:16px;font-weight:500}
 .drawer-row svg{width:20px;height:20px;fill:none;stroke:#c9c7e3;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .drawer-row span{flex:1}.drawer-row b{color:#8b89a6;font-size:22px;font-weight:400}
-.drawer-level-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
-.drawer-level{height:38px;min-height:38px;margin:0;padding:0 4px;border:1px solid #ffffff17;border-radius:12px;color:#c9c7e3;background:#0e0d1a;box-shadow:none;font-size:12px;font-weight:500}
-.drawer-level.active{border-color:#818cf8;color:#f4f3ff;background:#818cf82e}
+.drawer-level-card{padding:14px 16px;gap:0;border-color:#26243a;border-radius:18px;background:#141320}
+.drawer-level-card > div:first-child strong{font-size:16px;font-weight:700}
+.drawer-level-card > div:first-child p{margin-top:4px;color:#8a8ca6;font-size:13px;line-height:18px}
+.drawer-level-grid{margin-top:12px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.drawer-level{height:40px;min-height:40px;margin:0;padding:0 4px;border:1px solid #26243a;border-radius:12px;color:#f1efe9;background:#0f0e1a;box-shadow:none;font-size:14px;font-weight:600}
+.drawer-level.active{border-color:#6f78ff;color:#f1efe9;background:#272a52}
+.drawer-level-card #drawer-save-level{margin-top:12px}
+.drawer-level-card #drawer-level-status{margin:8px 0 0}
+.drawer-level-card #drawer-level-status:empty{display:none}
 .drawer-password-sheet{position:absolute;inset:0;z-index:3;display:flex;align-items:flex-end}
 .drawer-password-sheet[hidden]{display:none!important}
 .drawer-password-backdrop{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;border-radius:0;background:#05050aa0;box-shadow:none}
@@ -1191,5 +1218,46 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 .drawer-password-card h2{margin:0 0 2px;font-size:18px;font-weight:700}
 .drawer-password-card input{height:46px;padding:0 14px;border:1px solid #ffffff17;border-radius:12px;color:#f4f3ff;background:#0e0d1a;font:14px Inter,system-ui,sans-serif;outline:none}
 .drawer-password-card input:focus{border-color:#818cf8}
+.fingerprint-sheet { z-index: 4; }
+.fingerprint-sheet-card { padding: 10px 20px 22px; gap: 0; border-color: #26243a; border-radius: 24px 24px 0 0; background: #14131f; }
+.fingerprint-sheet-card h2 { margin: 0; color: #f1efe9; font-size: 19px; font-weight: 700; line-height: 1.3; }
+.fingerprint-sheet-copy { margin: 6px 0 14px; color: #a9a7bd; font-size: 13px; line-height: 18px; }
+.fingerprint-sheet-card input { width: 100%; height: 46px; margin: 6px 0 14px; padding: 0 14px; border: 1px solid #6f78ff; border-radius: 12px; color: #f4f3ff; background: #0e0d1a; font: 14px Inter,system-ui,sans-serif; outline: none; }
+.fingerprint-sheet-card input:focus { box-shadow: 0 0 0 3px #6f78ff24; }
+.fingerprint-sheet-card .drawer-primary { width: 100%; }
+.fingerprint-sheet-error { margin: 0 0 10px; color: #f4768a; font-size: 12px; line-height: 1.4; }
+.fingerprint-scan-step, .fingerprint-done-step { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.fingerprint-scan-step h2, .fingerprint-done-step h2 { text-align: center; }
+.fingerprint-scan-step .fingerprint-sheet-copy, .fingerprint-done-step .fingerprint-sheet-copy { max-width: 300px; margin-bottom: 2px; }
+.fingerprint-scan-mark { width: 92px; height: 92px; margin: 20px auto 8px; display: grid; place-items: center; border: 1px solid #6f78ff; border-radius: 50%; color: #b9a6ff; background: #6f78ff1f; animation: fingerprint-pulse 1.5s ease-out infinite; }
+.fingerprint-scan-mark svg { width: 46px; height: 46px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.fingerprint-scan-status { min-height: 18px; margin: 0 0 8px; color: #8a8ca6; font-size: 12px; }
+.fingerprint-scan-step .drawer-text-button { color: #b9a6ff; font-size: 14px; }
+.fingerprint-done-mark { width: 64px; height: 64px; margin: 6px auto 14px; display: grid; place-items: center; border: 1px solid #34d39980; border-radius: 50%; color: #34d399; background: #34d39924; }
+.fingerprint-done-mark svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.fingerprint-done-step .fingerprint-sheet-copy { max-width: 340px; margin: 6px auto 16px; }
+.fingerprint-done-step .drawer-primary { margin-top: 0; }
+@media(prefers-reduced-motion:reduce){.fingerprint-button[data-state="scanning"],.fingerprint-scan-mark{animation:none}}
 @media(prefers-reduced-motion:reduce){.drawer-screen{animation:none}}
 @media(prefers-reduced-motion:reduce){.flow-view:not([hidden]),.send-step-enter-forward,.send-step-enter-backward{animation:none}}
+
+/* Keep the settings drawer aligned with the wallet column in wide surfaces. */
+.settings-drawer { position: fixed; }
+.settings-drawer-panel {
+  left: 50%;
+  right: auto;
+  width: min(380px, 100vw);
+  transform: translateX(100%);
+}
+.settings-drawer.is-open .settings-drawer-panel { transform: translateX(-50%); }
+html.fullscreen .settings-drawer-panel {
+  left: 50%;
+  transform: translateX(-50%);
+  transition: none;
+}
+html.sidepanel .settings-drawer-panel {
+  left: 0;
+  transform: translateX(100%);
+  transition: none;
+}
+html.sidepanel .settings-drawer.is-open .settings-drawer-panel { transform: translateX(0); }

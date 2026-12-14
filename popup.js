@@ -3,8 +3,20 @@ import { mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from 
 import { isSupportedDappUrl } from './src/dapp-origin.js';
 import { maximumRecipientSats } from './src/send-amount.js';
 import { formatHiddenHistoryAmount, formatSignedHistoryAmount } from './src/history-amount.js';
+import { enableBiometricUnlock, getBiometricPassphrase, hasBiometricUnlock } from './src/biometric-unlock.js';
 
-if (new URLSearchParams(location.search).has('fullscreen')) document.body.classList.add('tabbed');
+const popupQuery = new URLSearchParams(location.search);
+const fingerprintFlow = popupQuery.get('fingerprint-flow');
+const isFirefoxActionPopup = Boolean(globalThis.browser?.sidebarAction)
+  && !popupQuery.has('fullscreen') && popupQuery.get('surface') !== 'sidepanel';
+if (popupQuery.has('fullscreen')) document.body.classList.add('tabbed');
+
+function openPersistentFingerprintPage(flow) {
+  const target = new URL(chrome.runtime.getURL('popup.html'));
+  target.searchParams.set('fullscreen', '1');
+  target.searchParams.set('fingerprint-flow', flow);
+  return chrome.tabs.create({ url: target.href });
+}
 
 async function injectDappProviderForActiveTab() {
   if (!chrome.scripting?.executeScript || !chrome.tabs?.query) {
@@ -118,6 +130,18 @@ function showView(view) {
   byId(`${view}-view`).scrollTop = 0;
 }
 
+let fingerprintUnlockAvailable = false;
+let unlockPasswordNotice = '';
+let fingerprintLoginBusy = false;
+let fingerprintLoginGeneration = 0;
+function renderUnlockDescription() {
+  const description = byId('unlock-description');
+  description.textContent = unlockPasswordNotice || (fingerprintUnlockAvailable
+    ? 'Use your fingerprint or password.'
+    : 'Enter your password to unlock.');
+  description.classList.toggle('is-error', Boolean(unlockPasswordNotice));
+}
+
 function showSecurity(mode) {
   byId('security-view').hidden = false;
   byId('security-loading').hidden = true;
@@ -127,6 +151,34 @@ function showSecurity(mode) {
   byId('password-success').hidden = mode !== 'success';
   for (const id of ['home-view', 'receive-view', 'send-view']) byId(id).hidden = true;
   if (mode === 'unlock') {
+    byId('unlock-password').value = '';
+    fingerprintLoginGeneration += 1;
+    fingerprintLoginBusy = false;
+    fingerprintUnlockAvailable = false;
+    unlockPasswordNotice = '';
+    renderUnlockDescription();
+    byId('fingerprint-login-status').textContent = '';
+    byId('fingerprint-login-status').dataset.state = 'idle';
+    byId('fingerprint-login-status').hidden = true;
+    byId('unlock-fingerprint').dataset.state = 'idle';
+    byId('unlock-fingerprint').disabled = false;
+    byId('unlock-fingerprint').hidden = true;
+    byId('unlock-fingerprint').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4 M14 13.12c0 2.38 0 6.38-1 8.88 M17.29 21.02c.12-.6.43-2.3.5-3.02 M2 12a10 10 0 0 1 18-6 M21.8 16c.2-2 .131-5.354 0-6 M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2 M8.65 22c.21-.66.45-1.32.57-2 M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>';
+    void hasBiometricUnlock().then((enabled) => {
+      fingerprintUnlockAvailable = enabled;
+      byId('unlock-fingerprint').hidden = !enabled;
+      renderUnlockDescription();
+      if (enabled && fingerprintFlow === 'unlock') {
+        const status = byId('fingerprint-login-status');
+        status.textContent = 'Click fingerprint to continue in this tab.';
+        status.hidden = false;
+        byId('unlock-fingerprint').focus();
+      }
+    }).catch(() => {
+      fingerprintUnlockAvailable = false;
+      byId('unlock-fingerprint').hidden = true;
+      renderUnlockDescription();
+    });
     const video = byId('unlock-logo-video');
     video.pause();
     try { video.currentTime = 0; } catch {}
@@ -2216,8 +2268,8 @@ byId('home-refresh-button').addEventListener('click', () => {
   void refreshBalances();
 });
 const homeHistorySection = document.querySelector('.home-view .history-section');
-const HISTORY_REFRESH_THRESHOLD = 48;
-const HISTORY_WHEEL_REFRESH_THRESHOLD = 12;
+const HISTORY_REFRESH_THRESHOLD = 72;
+const HISTORY_WHEEL_REFRESH_THRESHOLD = 72;
 let historyPullStartY = 0;
 let historyPullDistance = 0;
 let historyPullActive = false;
@@ -2281,9 +2333,8 @@ const finishHistoryPull = () => {
 };
 homeHistorySection.addEventListener('touchend', finishHistoryPull, { passive: true });
 homeHistorySection.addEventListener('touchcancel', finishHistoryPull, { passive: true });
+// At the history top edge, a negative wheel delta is a trackpad pull-down.
 homeHistorySection.addEventListener('wheel', (event) => {
-  // At the top of the history card, an upward mouse-wheel gesture means
-  // "pull to refresh". Let ordinary scrolling work once the list has moved.
   const home = byId('home-view');
   if (home.dataset.refreshState === 'refreshing') {
     if (home.dataset.refreshIndicatorSuppressed === 'true' && event.deltaY < 0 && homeHistorySection.scrollTop <= 0) {
@@ -2324,7 +2375,7 @@ homeHistorySection.addEventListener('wheel', (event) => {
   refreshPeek.hidden = false;
   byId('home-refresh-peek-text').textContent = '';
   homeHistorySection.style.transition = 'none';
-  homeHistorySection.style.transform = `translateY(${Math.min(32, historyWheelDistance * 0.3)}px)`;
+  homeHistorySection.style.transform = `translateY(${Math.min(54, historyWheelDistance * 0.6)}px)`;
   window.clearTimeout(historyWheelTimer);
   const gestureGeneration = ++historyWheelGeneration;
   historyWheelTimer = window.setTimeout(() => {
@@ -2341,8 +2392,9 @@ homeHistorySection.addEventListener('wheel', (event) => {
       delete home.dataset.refreshPullReady;
       refreshPeek.hidden = true;
       byId('home-refresh-retry').hidden = true;
+      byId('home-refresh-peek-text').textContent = '';
     }
-  }, 450);
+  }, 250);
 }, { passive: false });
 byId('home-refresh-retry').addEventListener('click', () => {
   if (byId('home-view').dataset.refreshState === 'failed') void refreshBalances();
@@ -2398,6 +2450,7 @@ chrome.runtime.onMessage.addListener((message) => {
   }
   if (message?.type !== 'pqsb:wallet-auto-locked') return;
   closeSettingsDrawer();
+  closeFingerprintSheet(true);
   showSecurity('unlock');
   byId('unlock-password').value = '';
   byId('unlock-error').textContent = 'Wallet locked after inactivity.';
@@ -2456,7 +2509,7 @@ byId('open-addresses-page').addEventListener('click', () => {
   });
 });
 byId('open-backup-page').addEventListener('click', () => showDrawerPage('backup'));
-byId('lock-wallet-menu').addEventListener('click', async () => { await sendMessage({ type: 'pqsb:lock-wallet' }); closeSettingsDrawer(); showSecurity('unlock'); });
+byId('lock-wallet-menu').addEventListener('click', async () => { await sendMessage({ type: 'pqsb:lock-wallet' }); closeSettingsDrawer(); closeFingerprintSheet(true); showSecurity('unlock'); });
 byId('create-settings').addEventListener('click', () => {
   byId('create-dialog').close();
   settingsDrawer.inert = false;
@@ -2613,9 +2666,9 @@ async function previewCurrentSpend() {
       changeLock = created;
       await loadLocks();
     }
-    currentSpend.changeLock = changeLock;
-    currentSpend.changeLockId = changeLock?.id || null;
-    currentSpend.changeDestination = changeLock?.address || null;
+    currentSpend.changeLock = maxSpend ? null : changeLock;
+    currentSpend.changeLockId = maxSpend ? null : changeLock?.id || null;
+    currentSpend.changeDestination = maxSpend ? null : changeLock?.address || null;
     showLoading('Preparing transaction…');
     const randomValues = crypto.getRandomValues(new Uint32Array(selectedInputs.length + 1));
     const locktime = 500_000_000 + (randomValues[0] % 536_870_912);
@@ -2636,6 +2689,7 @@ async function previewCurrentSpend() {
     currentSpend = {
       ...currentSpend,
       lock: signingLock,
+      maxSpend,
       destination,
       recipientSats: built.sendSats,
       inputs: selectedInputs.map(({ lock: inputLock, funding }, index) => {
@@ -2770,8 +2824,10 @@ byId('sign-spend').addEventListener('click', async () => {
           recipientSats: spend.recipientSats,
           feeSats: spend.feeSats,
           destination: spend.destination,
-          changeLockId: spend.changeLockId,
-          changeDestination: spend.changeDestination || spend.changeLock?.address,
+          ...(spend.maxSpend ? {} : {
+            changeLockId: spend.changeLockId,
+            changeDestination: spend.changeDestination || spend.changeLock?.address,
+          }),
           txHex: spend.txHex,
           startSequence: input.cursor,
           startLocktime: spend.locktime,
@@ -3075,13 +3131,16 @@ byId('unlock-password').addEventListener('keydown', (event) => {
 byId('unlock-password').addEventListener('input', () => {
   byId('unlock-error').hidden = true;
   byId('unlock-password-field').querySelector('.security-input').classList.remove('has-error');
+  unlockPasswordNotice = '';
+  renderUnlockDescription();
 });
 byId('unlock-wallet').addEventListener('click', async () => {
   const button = byId('unlock-wallet');
   const passphrase = byId('unlock-password').value;
   if (!passphrase) {
-    byId('unlock-error').querySelector('span').textContent = 'Enter your password.';
-    byId('unlock-error').hidden = false;
+    unlockPasswordNotice = 'Enter your password.';
+    renderUnlockDescription();
+    byId('unlock-error').hidden = true;
     byId('unlock-password-field').querySelector('.security-input').classList.add('has-error');
     return;
   }
@@ -3101,13 +3160,71 @@ byId('unlock-wallet').addEventListener('click', async () => {
     }
     await initializeWalletContent();
   } catch (error) {
-    byId('unlock-error').querySelector('span').textContent = error instanceof Error ? error.message : 'Could not unlock this wallet.';
-    byId('unlock-error').hidden = false;
+    const incorrectPassword = error instanceof Error && error.message === 'That password did not unlock this wallet. Try again.';
+    unlockPasswordNotice = incorrectPassword ? 'Incorrect password. Try again.' : '';
+    renderUnlockDescription();
+    if (incorrectPassword) {
+      byId('unlock-error').querySelector('span').textContent = 'Incorrect password. Try again.';
+      byId('unlock-error').hidden = false;
+    } else {
+      byId('unlock-error').querySelector('span').textContent = error instanceof Error ? error.message : 'Could not unlock this wallet.';
+      byId('unlock-error').hidden = false;
+    }
     byId('unlock-password-field').querySelector('.security-input').classList.add('has-error');
     button.querySelector('span').textContent = 'Unlock wallet';
   } finally {
     button.classList.remove('is-loading');
     button.disabled = false;
+  }
+});
+byId('unlock-fingerprint').addEventListener('click', async () => {
+  if (isFirefoxActionPopup) {
+    void openPersistentFingerprintPage('unlock').catch(() => {
+      const status = byId('fingerprint-login-status');
+      status.dataset.state = 'failed';
+      status.textContent = 'Could not open the fingerprint unlock tab. Try again.';
+      status.hidden = false;
+    });
+    return;
+  }
+  if (fingerprintLoginBusy) return;
+  fingerprintLoginBusy = true;
+  const attempt = ++fingerprintLoginGeneration;
+  const button = byId('unlock-fingerprint');
+  const status = byId('fingerprint-login-status');
+  button.disabled = true;
+  button.dataset.state = 'scanning';
+  status.dataset.state = 'scanning';
+  status.hidden = false;
+  status.textContent = 'Scanning…';
+  try {
+    const passphrase = await getBiometricPassphrase();
+    if (attempt !== fingerprintLoginGeneration) return;
+    const unlocked = await sendMessage({ type: 'pqsb:unlock-wallet', passphrase });
+    if (attempt !== fingerprintLoginGeneration) return;
+    if (!unlocked?.ok) throw new Error(unlocked?.error || 'Could not unlock this wallet.');
+    byId('unlock-password').value = '';
+    status.dataset.state = 'success';
+    status.textContent = 'Unlocked';
+    button.dataset.state = 'success';
+    button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+    const state = await sendMessage({ type: 'pqsb:wallet-state' });
+    if (attempt !== fingerprintLoginGeneration) return;
+    if (!state?.ok) throw new Error(state?.error || 'Could not check the wallet profile.');
+    if (state.onboardingComplete === false) {
+      await chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html?resume=1') });
+      return;
+    }
+    await initializeWalletContent();
+  } catch {
+    if (attempt !== fingerprintLoginGeneration) return;
+    button.disabled = false;
+    button.dataset.state = 'failed';
+    status.dataset.state = 'failed';
+    status.textContent = 'Fingerprint not recognised. Try again or use your password.';
+    button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4 M14 13.12c0 2.38 0 6.38-1 8.88 M17.29 21.02c.12-.6.43-2.3.5-3.02 M2 12a10 10 0 0 1 18-6 M21.8 16c.2-2 .131-5.354 0-6 M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2 M8.65 22c.21-.66.45-1.32.57-2 M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>';
+  } finally {
+    if (attempt === fingerprintLoginGeneration) fingerprintLoginBusy = false;
   }
 });
 byId('forgot-password').addEventListener('click', () => byId('forgot-password-dialog').showModal());
@@ -3154,7 +3271,24 @@ function showDrawerPage(page) {
   const views = { home: 'settings-menu-home', addresses: 'drawer-addresses', backup: 'drawer-backup', settings: 'drawer-settings' };
   for (const [name, id] of Object.entries(views)) byId(id).hidden = name !== page;
   byId('drawer-close').hidden = page !== 'home';
-  if (page === 'settings') { loadDrawerLevel(); loadDrawerAutoLock(); }
+  if (page === 'settings') { loadDrawerLevel(); loadDrawerAutoLock(); loadDrawerFingerprint().catch(() => {}); }
+}
+
+let persistentFingerprintSetupStarted = false;
+function showPersistentFingerprintSetup() {
+  if (fingerprintFlow !== 'setup' || !popupQuery.has('fullscreen') || persistentFingerprintSetupStarted) return;
+  persistentFingerprintSetupStarted = true;
+  settingsDrawer.inert = false;
+  settingsDrawer.setAttribute('aria-hidden', 'false');
+  showDrawerPage('settings');
+  requestAnimationFrame(() => {
+    settingsDrawer.classList.add('is-open');
+    byId('drawer-fingerprint-sheet').hidden = false;
+    byId('drawer-fingerprint-password').focus();
+  });
+  const cleanUrl = new URL(location.href);
+  cleanUrl.searchParams.delete('fingerprint-flow');
+  history.replaceState(history.state, '', cleanUrl.href);
 }
 
 function showDrawerStatus(id, message) {
@@ -3328,8 +3462,20 @@ async function loadDrawerAutoLock() {
   const toggle = byId('drawer-auto-lock-toggle');
   toggle.setAttribute('aria-checked', String(enabled));
   toggle.classList.toggle('enabled', enabled);
-  byId('drawer-auto-lock-options').classList.toggle('disabled', !enabled);
+  const options = byId('drawer-auto-lock-options');
+  options.classList.toggle('disabled', !enabled);
+  options.inert = !enabled;
   document.querySelectorAll('[data-auto-lock-min]').forEach((button) => button.classList.toggle('active', Number(button.dataset.autoLockMin) === minutes));
+}
+
+async function loadDrawerFingerprint() {
+  const enabled = await hasBiometricUnlock();
+  const toggle = byId('drawer-fingerprint-toggle');
+  toggle.setAttribute('aria-checked', String(enabled));
+  toggle.classList.toggle('enabled', enabled);
+  byId('drawer-fingerprint-description').textContent = enabled
+    ? 'On · unlock with your fingerprint'
+    : 'Unlock without typing your password';
 }
 
 async function saveDrawerAutoLock(enabled, minutes) {
@@ -3377,6 +3523,111 @@ document.querySelectorAll('[data-auto-lock-min]').forEach((button) => button.add
   try { await saveDrawerAutoLock(true, Number(button.dataset.autoLockMin)); }
   catch (error) { byId('drawer-level-status').textContent = error instanceof Error ? error.message : 'Could not save auto-lock settings.'; byId('drawer-level-status').className = 'drawer-status error'; }
 }));
+let fingerprintSetupController = null;
+let fingerprintSetupGeneration = 0;
+let fingerprintSetupCommitting = false;
+function closeFingerprintSheet(force = false) {
+  if (fingerprintSetupCommitting && force !== true) return;
+  fingerprintSetupCommitting = false;
+  fingerprintSetupGeneration += 1;
+  fingerprintSetupController?.abort();
+  fingerprintSetupController = null;
+  byId('drawer-fingerprint-cancel-scan').disabled = false;
+  byId('drawer-fingerprint-sheet').hidden = true;
+  byId('fingerprint-password-step').hidden = false;
+  byId('fingerprint-scan-step').hidden = true;
+  byId('fingerprint-done-step').hidden = true;
+  byId('drawer-fingerprint-password').value = '';
+  byId('drawer-fingerprint-error').hidden = true;
+  byId('drawer-fingerprint-continue').disabled = false;
+}
+byId('drawer-fingerprint-backdrop').addEventListener('click', closeFingerprintSheet);
+byId('drawer-fingerprint-cancel-scan').addEventListener('click', closeFingerprintSheet);
+byId('drawer-fingerprint-done').addEventListener('click', () => {
+  fingerprintSetupCommitting = false;
+  closeFingerprintSheet();
+  void loadDrawerFingerprint();
+});
+byId('drawer-fingerprint-toggle').addEventListener('click', async () => {
+  const toggle = byId('drawer-fingerprint-toggle');
+  const enabled = toggle.getAttribute('aria-checked') === 'true';
+  if (!enabled && isFirefoxActionPopup) {
+    void openPersistentFingerprintPage('setup').catch(() => {
+      showDrawerStatus('drawer-level-status', 'Could not open the fingerprint setup tab. Try again.');
+    });
+    return;
+  }
+  if (enabled) {
+    try {
+      const result = await sendMessage({ type: 'pqsb:disable-biometric-unlock' });
+      if (!result?.ok) throw new Error(result?.error || 'Could not turn off fingerprint unlock.');
+      await loadDrawerFingerprint();
+    } catch (error) {
+      showDrawerStatus('drawer-level-status', error instanceof Error ? error.message : 'Could not turn off fingerprint unlock.');
+    }
+    return;
+  }
+  byId('drawer-fingerprint-sheet').hidden = false;
+  byId('drawer-fingerprint-password').focus();
+});
+byId('drawer-fingerprint-password').addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  if (!byId('drawer-fingerprint-continue').disabled) byId('drawer-fingerprint-continue').click();
+});
+byId('drawer-fingerprint-continue').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  const password = byId('drawer-fingerprint-password').value;
+  const error = byId('drawer-fingerprint-error');
+  error.hidden = true;
+  if (!password) {
+    error.textContent = 'Enter your current password.';
+    error.hidden = false;
+    return;
+  }
+  button.disabled = true;
+  const attempt = ++fingerprintSetupGeneration;
+  fingerprintSetupCommitting = false;
+  try {
+    const result = await sendMessage({ type: 'pqsb:verify-wallet-password', passphrase: password });
+    if (attempt !== fingerprintSetupGeneration) return;
+    if (!result?.ok) throw new Error(result?.error || 'Could not confirm your password.');
+    byId('fingerprint-password-step').hidden = true;
+    byId('fingerprint-scan-step').hidden = false;
+    byId('fingerprint-scan-status').textContent = 'Scanning…';
+    fingerprintSetupController = new AbortController();
+    await enableBiometricUnlock(password, {
+      signal: fingerprintSetupController.signal,
+      walletRevision: result.walletRevision,
+      persist: async (record, walletRevision) => {
+        fingerprintSetupCommitting = true;
+        byId('drawer-fingerprint-cancel-scan').disabled = true;
+        const saved = await sendMessage({ type: 'pqsb:save-biometric-unlock', record, walletRevision, setupGeneration: result.setupGeneration });
+        if (!saved?.ok) throw new Error(saved?.error || 'Could not save fingerprint unlock.');
+      },
+    });
+    if (attempt !== fingerprintSetupGeneration) return;
+    fingerprintSetupCommitting = false;
+    byId('drawer-fingerprint-cancel-scan').disabled = false;
+    fingerprintSetupController = null;
+    byId('fingerprint-scan-step').hidden = true;
+    byId('fingerprint-done-step').hidden = false;
+  } catch (caught) {
+    if (attempt !== fingerprintSetupGeneration) return;
+    fingerprintSetupCommitting = false;
+    byId('drawer-fingerprint-cancel-scan').disabled = false;
+    fingerprintSetupController = null;
+    if (byId('drawer-fingerprint-sheet').hidden) return;
+    byId('fingerprint-password-step').hidden = false;
+    byId('fingerprint-scan-step').hidden = true;
+    error.textContent = caught instanceof Error
+      ? caught.name === 'NotAllowedError' ? 'Fingerprint wasn’t recognised. Try again or use your password.' : caught.message
+      : 'Could not turn on fingerprint unlock. Use your password instead.';
+    error.hidden = false;
+  } finally {
+    if (attempt === fingerprintSetupGeneration) button.disabled = false;
+  }
+});
 function closeDrawerPasswordSheet() {
   byId('drawer-password-sheet').hidden = true;
   for (const id of ['drawer-current-password','drawer-new-password','drawer-confirm-password']) byId(id).value = '';
@@ -3472,6 +3723,7 @@ async function initializeWalletContent() {
     await openDappPaymentReview();
   } else {
     showView('home');
+    showPersistentFingerprintSetup();
     if (locks.length) await refreshBalances({ showChecking: false });
     else renderHistory();
     await resumeQrCameraAfterPermission();
