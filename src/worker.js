@@ -14,12 +14,14 @@ let lockWriteQueue = Promise.resolve();
 let walletLockGeneration = 0;
 let walletSessionQueue = Promise.resolve();
 let biometricSetupGeneration = 0;
+let biometricSetupGenerationQueue = Promise.resolve();
 let nextRecoveryRequestAt = 0;
 const recoveryProviderCooldownUntil = new Map();
 const recoveryProviderBackoffMs = new Map();
 const LOCKS_KEY = 'pq-wallet-pqsb-locks-v1';
 const WALLET_KEY = 'pq-wallet-encrypted-wallet-v1';
 const BIOMETRIC_UNLOCK_KEY = 'pq-wallet-biometric-unlock-v1';
+const BIOMETRIC_SETUP_GENERATION_KEY = 'pq-wallet-biometric-setup-generation-v1';
 const SESSION_KEY = 'pq-wallet-unlock-session-v1';
 const DAPP_CONNECTIONS_KEY = 'pq-wallet-active-dapp-connections-v1';
 const DAPP_PENDING_KEY = 'pq-wallet-pending-dapp-requests-v1';
@@ -1441,10 +1443,22 @@ async function deriveWalletKey(passphrase, salt, usages) {
   );
 }
 
-async function sessionPassphrase() {
+async function sessionPassphrase(expectedLockGeneration = null) {
+  const rejectIfLocked = () => {
+    if (expectedLockGeneration !== null && expectedLockGeneration !== walletLockGeneration) {
+      throw new Error('The wallet locked during fingerprint setup. Unlock the wallet and try again.');
+    }
+  };
+  rejectIfLocked();
   if (cachedPassphrase) return cachedPassphrase;
   const session = await chrome.storage.session.get(SESSION_KEY);
-  if (typeof session[SESSION_KEY] !== 'string' || !session[SESSION_KEY]) throw new Error('Unlock Poqum Wallet to continue.');
+  rejectIfLocked();
+  if (typeof session[SESSION_KEY] !== 'string' || !session[SESSION_KEY]) {
+    if (expectedLockGeneration !== null) {
+      throw new Error('The wallet locked during fingerprint setup. Unlock the wallet and try again.');
+    }
+    throw new Error('Unlock Poqum Wallet to continue.');
+  }
   cachedPassphrase = session[SESSION_KEY];
   return cachedPassphrase;
 }
@@ -1603,8 +1617,34 @@ async function unlockWallet(message) {
   return { unlocked: true, walletRevision: config.salt };
 }
 
+async function nextBiometricSetupGeneration() {
+  const task = biometricSetupGenerationQueue.then(async () => {
+    const stored = await chrome.storage.session.get(BIOMETRIC_SETUP_GENERATION_KEY);
+    const storedGeneration = Number(stored[BIOMETRIC_SETUP_GENERATION_KEY]);
+    biometricSetupGeneration = Math.max(
+      biometricSetupGeneration,
+      Number.isSafeInteger(storedGeneration) && storedGeneration >= 0 ? storedGeneration : 0,
+    ) + 1;
+    await chrome.storage.session.set({ [BIOMETRIC_SETUP_GENERATION_KEY]: biometricSetupGeneration });
+    return biometricSetupGeneration;
+  });
+  biometricSetupGenerationQueue = task.catch(() => {});
+  return task;
+}
+
+async function currentBiometricSetupGeneration() {
+  await biometricSetupGenerationQueue;
+  const stored = await chrome.storage.session.get(BIOMETRIC_SETUP_GENERATION_KEY);
+  const storedGeneration = Number(stored[BIOMETRIC_SETUP_GENERATION_KEY]);
+  biometricSetupGeneration = Math.max(
+    biometricSetupGeneration,
+    Number.isSafeInteger(storedGeneration) && storedGeneration >= 0 ? storedGeneration : 0,
+  );
+  return biometricSetupGeneration;
+}
+
 async function verifyWalletPassword(message) {
-  const setupGeneration = ++biometricSetupGeneration;
+  const setupGeneration = await nextBiometricSetupGeneration();
   const passphrase = typeof message.passphrase === 'string' ? message.passphrase : '';
   const stored = await chrome.storage.local.get(WALLET_KEY);
   const config = stored[WALLET_KEY];
@@ -1621,19 +1661,19 @@ async function saveBiometricUnlock(message) {
   const lockGeneration = walletLockGeneration;
   const task = lockWriteQueue.then(async () => {
     if (walletErasing) throw new Error('The wallet changed during fingerprint setup. Try again.');
-    if (message.setupGeneration !== biometricSetupGeneration) {
+    if (message.setupGeneration !== await currentBiometricSetupGeneration()) {
       throw new Error('Fingerprint setup was cancelled. Try again.');
     }
-    if (lockGeneration !== walletLockGeneration || !cachedPassphrase) {
-      throw new Error('The wallet locked during fingerprint setup. Unlock the wallet and try again.');
-    }
+    if (lockGeneration !== walletLockGeneration) throw new Error('The wallet locked during fingerprint setup. Unlock the wallet and try again.');
+    await sessionPassphrase(lockGeneration);
+    if (lockGeneration !== walletLockGeneration) throw new Error('The wallet locked during fingerprint setup. Unlock the wallet and try again.');
     const stored = await chrome.storage.local.get([WALLET_KEY, BIOMETRIC_UNLOCK_KEY]);
-    if (message.setupGeneration !== biometricSetupGeneration) {
+    if (message.setupGeneration !== await currentBiometricSetupGeneration()) {
       throw new Error('Fingerprint setup was cancelled. Try again.');
     }
-    if (lockGeneration !== walletLockGeneration || !cachedPassphrase) {
-      throw new Error('The wallet locked during fingerprint setup. Unlock the wallet and try again.');
-    }
+    if (lockGeneration !== walletLockGeneration) throw new Error('The wallet locked during fingerprint setup. Unlock the wallet and try again.');
+    await sessionPassphrase(lockGeneration);
+    if (lockGeneration !== walletLockGeneration) throw new Error('The wallet locked during fingerprint setup. Unlock the wallet and try again.');
     if (!stored[WALLET_KEY] || stored[WALLET_KEY].salt !== message.walletRevision) {
       throw new Error('The wallet changed during fingerprint setup. Try again.');
     }
@@ -1650,7 +1690,7 @@ async function saveBiometricUnlock(message) {
 }
 
 async function disableBiometricUnlock() {
-  biometricSetupGeneration += 1;
+  await nextBiometricSetupGeneration();
   const task = lockWriteQueue.then(async () => {
     await chrome.storage.local.remove(BIOMETRIC_UNLOCK_KEY);
     return { disabled: true };
@@ -1727,7 +1767,7 @@ async function eraseWallet() {
       cachedKey = null;
       await pendingDappWriteQueue.catch(() => {});
       await chrome.storage.local.remove([WALLET_KEY, LOCKS_KEY, HISTORY_KEY, SNAPSHOT_KEY, SIGNED_DAPP_REQUESTS_KEY, DAPP_PAYMENT_RESULTS_KEY, BIOMETRIC_UNLOCK_KEY]);
-      await chrome.storage.session.remove([SESSION_KEY, DAPP_PENDING_KEY]);
+      await chrome.storage.session.remove([SESSION_KEY, DAPP_PENDING_KEY, BIOMETRIC_SETUP_GENERATION_KEY]);
       for (const requestMap of Object.values(pendingDappMaps)) {
         for (const [requestId, pending] of requestMap) {
           requestMap.delete(requestId);

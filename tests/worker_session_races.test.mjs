@@ -22,6 +22,13 @@ const unlockWalletSource = functionSource('unlockWallet', 'saveBiometricUnlock')
 const verifyWalletPasswordSource = functionSource('verifyWalletPassword', 'saveBiometricUnlock');
 const saveBiometricUnlockSource = functionSource('saveBiometricUnlock', 'changeWalletPassword');
 const disableBiometricUnlockSource = functionSource('disableBiometricUnlock', 'changeWalletPassword');
+const nextSetupGenerationSource = functionSource('nextBiometricSetupGeneration', 'currentBiometricSetupGeneration');
+const currentSetupGenerationSource = functionSource('currentBiometricSetupGeneration', 'verifyWalletPassword');
+const sessionPassphraseStart = workerSource.indexOf('async function sessionPassphrase(');
+const sessionPassphraseEnd = workerSource.indexOf('\nfunction parseWalletPayload(', sessionPassphraseStart);
+assert.notEqual(sessionPassphraseStart, -1, 'sessionPassphrase should exist');
+assert.notEqual(sessionPassphraseEnd, -1, 'sessionPassphrase should have a clear end');
+const sessionPassphraseSource = workerSource.slice(sessionPassphraseStart, sessionPassphraseEnd);
 
 function deferred() {
   let resolve;
@@ -29,9 +36,9 @@ function deferred() {
   return { promise, resolve };
 }
 
-function makeSessionWorker({ localGet, passphrase = null } = {}) {
-  const local = { 'wallet': { salt: 'wallet-salt' } };
-  const session = { 'session': passphrase };
+function makeSessionWorker({ localGet, passphrase = null, cachedPassphrase = passphrase, local: existingLocal, session: existingSession } = {}) {
+  const local = existingLocal || { 'wallet': { salt: 'wallet-salt' } };
+  const session = existingSession || { 'session': passphrase };
   let getLocal = localGet || (async () => ({ 'wallet': local.wallet }));
   const context = {
     local,
@@ -49,6 +56,7 @@ function makeSessionWorker({ localGet, passphrase = null } = {}) {
           remove: async (key) => { delete local[key]; },
         },
         session: {
+          get: async (key) => ({ [key]: session[key] }),
           set: async (values) => Object.assign(session, values),
           remove: async (key) => { delete session[key]; },
         },
@@ -62,13 +70,18 @@ function makeSessionWorker({ localGet, passphrase = null } = {}) {
     let walletLockGeneration = 0;
     let walletSessionQueue = Promise.resolve();
     let biometricSetupGeneration = 0;
-    let cachedPassphrase = ${JSON.stringify(passphrase)};
-    let cachedKey = ${passphrase ? "'existing-key'" : 'null'};
+    let biometricSetupGenerationQueue = Promise.resolve();
+    let cachedPassphrase = ${JSON.stringify(cachedPassphrase)};
+    let cachedKey = ${cachedPassphrase ? "'existing-key'" : 'null'};
     const SESSION_KEY = 'session';
     const WALLET_KEY = 'wallet';
     const BIOMETRIC_UNLOCK_KEY = 'biometric';
+    const BIOMETRIC_SETUP_GENERATION_KEY = 'biometricSetupGeneration';
     const AUTO_LOCK_ALARM = 'auto-lock';
     ${lockWalletSessionSource}
+    ${nextSetupGenerationSource}
+    ${currentSetupGenerationSource}
+    ${sessionPassphraseSource}
     ${unlockWalletSource}
     ${verifyWalletPasswordSource}
     ${saveBiometricUnlockSource}
@@ -116,6 +129,39 @@ test('password confirmation for fingerprint setup never creates a wallet session
 
   assert.equal((await verification).verified, true);
   assert.equal(worker.context.session.session, undefined);
+});
+
+test('biometric save restores the retained wallet session after a worker restart', async () => {
+  const worker = makeSessionWorker({ passphrase: 'correct password', cachedPassphrase: null });
+  const verification = await worker.verifyWalletPassword({ passphrase: 'correct password' });
+
+  const saved = await worker.saveBiometricUnlock({
+    walletRevision: verification.walletRevision,
+    setupGeneration: verification.setupGeneration,
+    record: { version: 1, credentialId: 'credential-id', walletRevision: verification.walletRevision },
+  });
+
+  assert.equal(saved.saved, true);
+  assert.equal(worker.context.local.biometric.credentialId, 'credential-id');
+});
+
+test('a pending biometric enrollment remains valid when the worker restarts during WebAuthn', async () => {
+  const firstWorker = makeSessionWorker({ passphrase: 'correct password' });
+  const verification = await firstWorker.verifyWalletPassword({ passphrase: 'correct password' });
+  const restartedWorker = makeSessionWorker({
+    cachedPassphrase: null,
+    local: firstWorker.context.local,
+    session: firstWorker.context.session,
+  });
+
+  const saved = await restartedWorker.saveBiometricUnlock({
+    walletRevision: verification.walletRevision,
+    setupGeneration: verification.setupGeneration,
+    record: { version: 1, credentialId: 'credential-id', walletRevision: verification.walletRevision },
+  });
+
+  assert.equal(saved.saved, true);
+  assert.equal(restartedWorker.context.local.biometric.credentialId, 'credential-id');
 });
 
 test('a lock while biometric enrollment persistence is waiting prevents the save', async () => {

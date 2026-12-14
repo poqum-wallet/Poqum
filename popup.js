@@ -5,7 +5,18 @@ import { maximumRecipientSats } from './src/send-amount.js';
 import { formatHiddenHistoryAmount, formatSignedHistoryAmount } from './src/history-amount.js';
 import { enableBiometricUnlock, getBiometricPassphrase, hasBiometricUnlock } from './src/biometric-unlock.js';
 
-if (new URLSearchParams(location.search).has('fullscreen')) document.body.classList.add('tabbed');
+const popupQuery = new URLSearchParams(location.search);
+const fingerprintFlow = popupQuery.get('fingerprint-flow');
+const isFirefoxActionPopup = Boolean(globalThis.browser?.sidebarAction)
+  && !popupQuery.has('fullscreen') && popupQuery.get('surface') !== 'sidepanel';
+if (popupQuery.has('fullscreen')) document.body.classList.add('tabbed');
+
+function openPersistentFingerprintPage(flow) {
+  const target = new URL(chrome.runtime.getURL('popup.html'));
+  target.searchParams.set('fullscreen', '1');
+  target.searchParams.set('fingerprint-flow', flow);
+  return chrome.tabs.create({ url: target.href });
+}
 
 async function injectDappProviderForActiveTab() {
   if (!chrome.scripting?.executeScript || !chrome.tabs?.query) {
@@ -157,6 +168,12 @@ function showSecurity(mode) {
       fingerprintUnlockAvailable = enabled;
       byId('unlock-fingerprint').hidden = !enabled;
       renderUnlockDescription();
+      if (enabled && fingerprintFlow === 'unlock') {
+        const status = byId('fingerprint-login-status');
+        status.textContent = 'Click fingerprint to continue in this tab.';
+        status.hidden = false;
+        byId('unlock-fingerprint').focus();
+      }
     }).catch(() => {
       fingerprintUnlockAvailable = false;
       byId('unlock-fingerprint').hidden = true;
@@ -2251,8 +2268,8 @@ byId('home-refresh-button').addEventListener('click', () => {
   void refreshBalances();
 });
 const homeHistorySection = document.querySelector('.home-view .history-section');
-const HISTORY_REFRESH_THRESHOLD = 48;
-const HISTORY_WHEEL_REFRESH_THRESHOLD = 12;
+const HISTORY_REFRESH_THRESHOLD = 72;
+const HISTORY_WHEEL_REFRESH_THRESHOLD = 72;
 let historyPullStartY = 0;
 let historyPullDistance = 0;
 let historyPullActive = false;
@@ -2316,9 +2333,8 @@ const finishHistoryPull = () => {
 };
 homeHistorySection.addEventListener('touchend', finishHistoryPull, { passive: true });
 homeHistorySection.addEventListener('touchcancel', finishHistoryPull, { passive: true });
+// At the history top edge, a negative wheel delta is a trackpad pull-down.
 homeHistorySection.addEventListener('wheel', (event) => {
-  // At the top of the history card, an upward mouse-wheel gesture means
-  // "pull to refresh". Let ordinary scrolling work once the list has moved.
   const home = byId('home-view');
   if (home.dataset.refreshState === 'refreshing') {
     if (home.dataset.refreshIndicatorSuppressed === 'true' && event.deltaY < 0 && homeHistorySection.scrollTop <= 0) {
@@ -2359,7 +2375,7 @@ homeHistorySection.addEventListener('wheel', (event) => {
   refreshPeek.hidden = false;
   byId('home-refresh-peek-text').textContent = '';
   homeHistorySection.style.transition = 'none';
-  homeHistorySection.style.transform = `translateY(${Math.min(32, historyWheelDistance * 0.3)}px)`;
+  homeHistorySection.style.transform = `translateY(${Math.min(54, historyWheelDistance * 0.6)}px)`;
   window.clearTimeout(historyWheelTimer);
   const gestureGeneration = ++historyWheelGeneration;
   historyWheelTimer = window.setTimeout(() => {
@@ -2376,8 +2392,9 @@ homeHistorySection.addEventListener('wheel', (event) => {
       delete home.dataset.refreshPullReady;
       refreshPeek.hidden = true;
       byId('home-refresh-retry').hidden = true;
+      byId('home-refresh-peek-text').textContent = '';
     }
-  }, 450);
+  }, 250);
 }, { passive: false });
 byId('home-refresh-retry').addEventListener('click', () => {
   if (byId('home-view').dataset.refreshState === 'failed') void refreshBalances();
@@ -3161,6 +3178,15 @@ byId('unlock-wallet').addEventListener('click', async () => {
   }
 });
 byId('unlock-fingerprint').addEventListener('click', async () => {
+  if (isFirefoxActionPopup) {
+    void openPersistentFingerprintPage('unlock').catch(() => {
+      const status = byId('fingerprint-login-status');
+      status.dataset.state = 'failed';
+      status.textContent = 'Could not open the fingerprint unlock tab. Try again.';
+      status.hidden = false;
+    });
+    return;
+  }
   if (fingerprintLoginBusy) return;
   fingerprintLoginBusy = true;
   const attempt = ++fingerprintLoginGeneration;
@@ -3246,6 +3272,23 @@ function showDrawerPage(page) {
   for (const [name, id] of Object.entries(views)) byId(id).hidden = name !== page;
   byId('drawer-close').hidden = page !== 'home';
   if (page === 'settings') { loadDrawerLevel(); loadDrawerAutoLock(); loadDrawerFingerprint().catch(() => {}); }
+}
+
+let persistentFingerprintSetupStarted = false;
+function showPersistentFingerprintSetup() {
+  if (fingerprintFlow !== 'setup' || !popupQuery.has('fullscreen') || persistentFingerprintSetupStarted) return;
+  persistentFingerprintSetupStarted = true;
+  settingsDrawer.inert = false;
+  settingsDrawer.setAttribute('aria-hidden', 'false');
+  showDrawerPage('settings');
+  requestAnimationFrame(() => {
+    settingsDrawer.classList.add('is-open');
+    byId('drawer-fingerprint-sheet').hidden = false;
+    byId('drawer-fingerprint-password').focus();
+  });
+  const cleanUrl = new URL(location.href);
+  cleanUrl.searchParams.delete('fingerprint-flow');
+  history.replaceState(history.state, '', cleanUrl.href);
 }
 
 function showDrawerStatus(id, message) {
@@ -3508,6 +3551,12 @@ byId('drawer-fingerprint-done').addEventListener('click', () => {
 byId('drawer-fingerprint-toggle').addEventListener('click', async () => {
   const toggle = byId('drawer-fingerprint-toggle');
   const enabled = toggle.getAttribute('aria-checked') === 'true';
+  if (!enabled && isFirefoxActionPopup) {
+    void openPersistentFingerprintPage('setup').catch(() => {
+      showDrawerStatus('drawer-level-status', 'Could not open the fingerprint setup tab. Try again.');
+    });
+    return;
+  }
   if (enabled) {
     try {
       const result = await sendMessage({ type: 'pqsb:disable-biometric-unlock' });
@@ -3674,6 +3723,7 @@ async function initializeWalletContent() {
     await openDappPaymentReview();
   } else {
     showView('home');
+    showPersistentFingerprintSetup();
     if (locks.length) await refreshBalances({ showChecking: false });
     else renderHistory();
     await resumeQrCameraAfterPermission();
