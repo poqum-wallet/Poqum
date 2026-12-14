@@ -140,6 +140,7 @@ function showSecurity(mode) {
   byId('password-success').hidden = mode !== 'success';
   for (const id of ['home-view', 'receive-view', 'send-view']) byId(id).hidden = true;
   if (mode === 'unlock') {
+    byId('unlock-password').value = '';
     fingerprintLoginGeneration += 1;
     fingerprintLoginBusy = false;
     fingerprintUnlockAvailable = false;
@@ -3174,6 +3175,7 @@ byId('unlock-fingerprint').addEventListener('click', async () => {
     const unlocked = await sendMessage({ type: 'pqsb:unlock-wallet', passphrase });
     if (attempt !== fingerprintLoginGeneration) return;
     if (!unlocked?.ok) throw new Error(unlocked?.error || 'Could not unlock this wallet.');
+    byId('unlock-password').value = '';
     status.dataset.state = 'success';
     status.textContent = 'Unlocked';
     button.dataset.state = 'success';
