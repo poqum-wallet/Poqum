@@ -1181,22 +1181,17 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 .drawer-security-card{padding:4px 14px 14px;gap:0}
 .drawer-card-divider{height:1px;margin:0;background:#ffffff12}
 .drawer-auto-lock-row{flex:none}
-.drawer-switch{position:relative;width:46px;height:28px;min-height:28px;flex:none;margin-left:auto;padding:0;border:0;border-radius:14px;background:#3a3858;box-shadow:none;transition:background .15s}
-.drawer-switch::after{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;content:"";transition:left .15s}
+.drawer-switch{position:relative;width:44px;height:26px;min-height:26px;flex:none;margin-left:auto;padding:0;border:0;border-radius:13px;background:#3a3858;box-shadow:none;transition:background .15s}
+.drawer-switch::after{position:absolute;top:4px;left:4px;width:18px;height:18px;border-radius:50%;background:#fff;content:"";transition:left .15s}
 .drawer-switch.enabled{background:#6366f1}
-.drawer-switch.enabled::after{left:21px}
-#drawer-auto-lock-toggle{width:52px;height:30px;min-height:30px;border-radius:15px}
-#drawer-auto-lock-toggle::after{top:3px;left:3px;width:24px;height:24px}
-#drawer-auto-lock-toggle.enabled::after{left:25px}
-.drawer-fingerprint-row { min-height: 62px; height: auto; gap: 14px; }
+.drawer-switch.enabled::after{left:22px}
+.drawer-fingerprint-row { min-height: 62px; height: auto; gap: 12px; }
 .drawer-fingerprint-row > svg { width: 22px; height: 22px; flex: 0 0 22px; stroke-width: 1.8; }
 .drawer-fingerprint-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
 .drawer-fingerprint-copy strong { font-size: 16px; font-weight: 600; line-height: 20px; }
-.drawer-fingerprint-copy small { color: #8a8ca6; font-size: 12.5px; font-weight: 400; line-height: 17px; }
-.drawer-switch#drawer-fingerprint-toggle { width: 52px; height: 30px; min-height: 30px; border-radius: 15px; background: #2a2940; }
-.drawer-switch#drawer-fingerprint-toggle::after { top: 3px; left: 3px; width: 24px; height: 24px; }
+.drawer-fingerprint-copy small { color: #8a8ca6; font-size: 12px; font-weight: 400; line-height: 17px; white-space: nowrap; }
+.drawer-switch#drawer-fingerprint-toggle { background: #2a2940; }
 .drawer-switch#drawer-fingerprint-toggle.enabled { background: #6366f1; }
-.drawer-switch#drawer-fingerprint-toggle.enabled::after { left: 25px; }
 .drawer-auto-lock-options{max-height:90px;overflow:hidden;display:flex;flex-direction:column;opacity:1;transition:max-height .3s ease,opacity .25s ease}
 .drawer-auto-lock-options.disabled{max-height:0;opacity:0;pointer-events:none}
 .drawer-auto-lock-options>span{margin:2px 0 8px;color:#8a8ca6;font-size:13px}

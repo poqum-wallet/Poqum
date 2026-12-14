@@ -2647,9 +2647,9 @@ async function previewCurrentSpend() {
       changeLock = created;
       await loadLocks();
     }
-    currentSpend.changeLock = changeLock;
-    currentSpend.changeLockId = changeLock?.id || null;
-    currentSpend.changeDestination = changeLock?.address || null;
+    currentSpend.changeLock = maxSpend ? null : changeLock;
+    currentSpend.changeLockId = maxSpend ? null : changeLock?.id || null;
+    currentSpend.changeDestination = maxSpend ? null : changeLock?.address || null;
     showLoading('Preparing transaction…');
     const randomValues = crypto.getRandomValues(new Uint32Array(selectedInputs.length + 1));
     const locktime = 500_000_000 + (randomValues[0] % 536_870_912);
@@ -2670,6 +2670,7 @@ async function previewCurrentSpend() {
     currentSpend = {
       ...currentSpend,
       lock: signingLock,
+      maxSpend,
       destination,
       recipientSats: built.sendSats,
       inputs: selectedInputs.map(({ lock: inputLock, funding }, index) => {
@@ -2804,8 +2805,10 @@ byId('sign-spend').addEventListener('click', async () => {
           recipientSats: spend.recipientSats,
           feeSats: spend.feeSats,
           destination: spend.destination,
-          changeLockId: spend.changeLockId,
-          changeDestination: spend.changeDestination || spend.changeLock?.address,
+          ...(spend.maxSpend ? {} : {
+            changeLockId: spend.changeLockId,
+            changeDestination: spend.changeDestination || spend.changeLock?.address,
+          }),
           txHex: spend.txHex,
           startSequence: input.cursor,
           startLocktime: spend.locktime,
