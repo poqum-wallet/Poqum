@@ -2,6 +2,7 @@ import { isValidSegwitAddress } from './src/bitcoin-address.js';
 import { mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from './src/history-merge.js';
 import { isSupportedDappUrl } from './src/dapp-origin.js';
 import { maximumRecipientSats } from './src/send-amount.js';
+import { formatHiddenHistoryAmount, formatSignedHistoryAmount } from './src/history-amount.js';
 
 if (new URLSearchParams(location.search).has('fullscreen')) document.body.classList.add('tabbed');
 
@@ -890,7 +891,9 @@ function renderHistory() {
     amountBox.className = 'history-value';
     const amount = document.createElement('span');
     amount.className = 'history-amount';
-    amount.textContent = `${pendingBalance > 0 ? '+' : '−'}${sats(Math.abs(pendingBalance))}`;
+    amount.textContent = formatSignedHistoryAmount(Math.abs(pendingBalance), direction, {
+      networkId: activeNetworkId, showSats: balanceInSats,
+    });
     const state = document.createElement('span');
     state.className = 'history-state pending';
     state.setAttribute('aria-label', 'Unconfirmed');
@@ -904,7 +907,9 @@ function renderHistory() {
     state.append(clock, label);
     amountBox.append(amount, state);
     item.append(icon, content, amountBox);
-    item.setAttribute('aria-label', `${direction === 'received' ? 'Received' : 'Sent'} ${sats(Math.abs(pendingBalance))}, unconfirmed. Tap to refresh transaction status.`);
+    item.setAttribute('aria-label', `${direction === 'received' ? 'Received' : 'Sent'} ${formatSignedHistoryAmount(Math.abs(pendingBalance), direction, {
+      networkId: activeNetworkId, showSats: balanceInSats,
+    })}, unconfirmed. Tap to refresh transaction status.`);
     const checkWrap = document.createElement('div');
     checkWrap.className = 'history-check-wrap';
     item.addEventListener('click', async () => {
@@ -960,7 +965,9 @@ function renderHistory() {
       const item = document.createElement(tx.confirmed ? 'button' : 'div');
       if (tx.confirmed) item.type = 'button';
       item.className = `history-item ${direction}${tx.confirmed ? ' confirmed' : ' pending pending-interactive'}`;
-      if (tx.confirmed) item.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} ${balanceHidden ? 'hidden amount' : sats(amountSats)}, confirmed. Open transaction details.`);
+      if (tx.confirmed) item.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} ${balanceHidden ? 'hidden amount' : formatSignedHistoryAmount(amountSats, direction, {
+        networkId: tx.networkId || activeNetworkId, showSats: balanceInSats,
+      })}, confirmed. Open transaction details.`);
       else {
         item.setAttribute('role', 'group');
         item.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} transaction, unconfirmed`);
@@ -990,8 +997,10 @@ function renderHistory() {
       const amount = document.createElement('span');
       amount.className = 'history-amount';
       amount.textContent = balanceHidden
-        ? '•••••• sats'
-        : `${direction === 'received' ? '+' : '−'}${sats(amountSats)}`;
+        ? formatHiddenHistoryAmount({ networkId: tx.networkId || activeNetworkId, showSats: balanceInSats })
+        : formatSignedHistoryAmount(amountSats, direction, {
+          networkId: tx.networkId || activeNetworkId, showSats: balanceInSats,
+        });
       const usd = document.createElement('span');
       usd.className = 'history-usd';
       usd.textContent = balanceHidden ? '••••' : usdForSats(amountSats);
@@ -1008,7 +1017,9 @@ function renderHistory() {
         detailsButton.type = 'button';
         detailsButton.className = 'history-details-button';
         detailsButton.title = when.textContent;
-        detailsButton.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} ${balanceHidden ? 'hidden amount' : sats(amountSats)}, unconfirmed. Open transaction details.`);
+        detailsButton.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} ${balanceHidden ? 'hidden amount' : formatSignedHistoryAmount(amountSats, direction, {
+          networkId: tx.networkId || activeNetworkId, showSats: balanceInSats,
+        })}, unconfirmed. Open transaction details.`);
         detailsButton.append(content, amountBox);
         icon.classList.add('history-check-button');
         item.addEventListener('click', () => { void showTransactionDetails(tx); });
@@ -1206,9 +1217,11 @@ function renderTransactionDetails(tx) {
   const pill = byId('transaction-detail-pill');
   pill.classList.toggle('pending', !tx.confirmed);
   pill.querySelector('span').textContent = tx.confirmed ? 'Confirmed' : 'Unconfirmed';
-  byId('transaction-detail-btc').textContent = balanceHidden ? '••••••••' : `${sign}${(amountSats / 100_000_000).toFixed(8)}`;
+  byId('transaction-detail-btc').textContent = balanceHidden
+    ? '••••••••'
+    : balanceInSats ? `${sign}${amountSats.toLocaleString()}` : `${sign}${(amountSats / 100_000_000).toFixed(8)}`;
   byId('transaction-detail-btc').style.color = direction === 'sent' ? '#fb7185' : '#38bdf8';
-  byId('transaction-detail-unit').textContent = coinUnit(tx.networkId || activeNetworkId);
+  byId('transaction-detail-unit').textContent = balanceInSats ? 'sats' : coinUnit(tx.networkId || activeNetworkId);
   byId('transaction-detail-usd').textContent = balanceHidden ? '••••' : usdForSats(amountSats) ? `${usdForSats(amountSats)} USD` : '';
   byId('transaction-detail-usd').hidden = !byId('transaction-detail-usd').textContent;
   byId('transaction-detail-status').textContent = tx.confirmed ? (tx.confirmations ? `${tx.confirmations} confirmations` : 'Confirmed') : 'Waiting for a block';
@@ -2337,6 +2350,7 @@ byId('home-refresh-retry').addEventListener('click', () => {
 byId('coin-unit').addEventListener('click', () => {
   balanceInSats = !balanceInSats;
   renderBalance();
+  renderHistory();
 });
 byId('network').addEventListener('change', async () => {
   activeNetworkId = byId('network').value;
