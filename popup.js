@@ -1,3 +1,4 @@
+import './sentry-ui.js';
 import { isValidSegwitAddress } from './src/bitcoin-address.js';
 import { mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from './src/history-merge.js';
 import { isSupportedDappUrl } from './src/dapp-origin.js';

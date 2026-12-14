@@ -14,6 +14,16 @@ if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
   throw new Error(`Invalid release version: ${version}`);
 }
 
+await build({
+  absWorkingDir: extensionDir,
+  entryPoints: ['src/sentry-ui-entry.js'],
+  outfile: path.join(extensionDir, 'sentry-ui.js'),
+  bundle: true,
+  format: 'esm',
+  platform: 'browser',
+  target: ['chrome122', 'firefox150'],
+});
+
 const chromeDir = path.join(stagingDir, 'chrome');
 const firefoxDir = path.join(stagingDir, 'firefox');
 const sourceDir = path.join(stagingDir, 'source');

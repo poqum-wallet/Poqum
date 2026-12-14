@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "build:sentry-ui": "esbuild src/sentry-ui-entry.js --bundle --format=esm --platform=browser --target=chrome122,firefox150 --outfile=sentry-ui.js",
     "build:bip39": "esbuild src/bip39-entry.js --bundle --format=esm --outfile=src/bip39.js",
     "build:keyring": "esbuild src/keyring-entry.js --bundle --format=esm --outfile=src/keyring.js",
     "build:crypto": "npm run build:bip39 && npm run build:keyring",
@@ -18,7 +19,8 @@
     "@noble/hashes": "2.4.0",
     "@scure/base": "2.4.0",
     "@scure/bip32": "2.4.0",
-    "@scure/bip39": "2.4.0"
+    "@scure/bip39": "2.4.0",
+    "@sentry/browser": "^11.27.0"
   },
   "devDependencies": {
     "@semantic-release/commit-analyzer": "^13.0.1",
