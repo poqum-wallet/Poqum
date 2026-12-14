@@ -1570,14 +1570,14 @@ async function unlockWallet(message) {
   cachedPassphrase = passphrase;
   cachedKey = key;
   await touchWalletSession();
-  return { unlocked: true, walletRevision: config.iv };
+  return { unlocked: true, walletRevision: config.salt };
 }
 
 async function saveBiometricUnlock(message) {
   const task = lockWriteQueue.then(async () => {
     if (walletErasing) throw new Error('The wallet changed during fingerprint setup. Try again.');
     const stored = await chrome.storage.local.get(WALLET_KEY);
-    if (!stored[WALLET_KEY] || stored[WALLET_KEY].iv !== message.walletRevision) {
+    if (!stored[WALLET_KEY] || stored[WALLET_KEY].salt !== message.walletRevision) {
       throw new Error('The wallet changed during fingerprint setup. Try again.');
     }
     if (!message.record || message.record.version !== 1 || typeof message.record.credentialId !== 'string') {

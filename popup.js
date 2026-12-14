@@ -3475,10 +3475,13 @@ document.querySelectorAll('[data-auto-lock-min]').forEach((button) => button.add
 }));
 let fingerprintSetupController = null;
 let fingerprintSetupGeneration = 0;
+let fingerprintSetupCommitting = false;
 function closeFingerprintSheet() {
+  if (fingerprintSetupCommitting) return;
   fingerprintSetupGeneration += 1;
   fingerprintSetupController?.abort();
   fingerprintSetupController = null;
+  byId('drawer-fingerprint-cancel-scan').disabled = false;
   byId('drawer-fingerprint-sheet').hidden = true;
   byId('fingerprint-password-step').hidden = false;
   byId('fingerprint-scan-step').hidden = true;
@@ -3490,6 +3493,7 @@ function closeFingerprintSheet() {
 byId('drawer-fingerprint-backdrop').addEventListener('click', closeFingerprintSheet);
 byId('drawer-fingerprint-cancel-scan').addEventListener('click', closeFingerprintSheet);
 byId('drawer-fingerprint-done').addEventListener('click', () => {
+  fingerprintSetupCommitting = false;
   closeFingerprintSheet();
   void loadDrawerFingerprint();
 });
@@ -3520,6 +3524,7 @@ byId('drawer-fingerprint-continue').addEventListener('click', async (event) => {
   }
   button.disabled = true;
   const attempt = ++fingerprintSetupGeneration;
+  fingerprintSetupCommitting = false;
   try {
     const result = await sendMessage({ type: 'pqsb:unlock-wallet', passphrase: password });
     if (attempt !== fingerprintSetupGeneration) return;
@@ -3532,16 +3537,22 @@ byId('drawer-fingerprint-continue').addEventListener('click', async (event) => {
       signal: fingerprintSetupController.signal,
       walletRevision: result.walletRevision,
       persist: async (record, walletRevision) => {
+        fingerprintSetupCommitting = true;
+        byId('drawer-fingerprint-cancel-scan').disabled = true;
         const saved = await sendMessage({ type: 'pqsb:save-biometric-unlock', record, walletRevision });
         if (!saved?.ok) throw new Error(saved?.error || 'Could not save fingerprint unlock.');
       },
     });
     if (attempt !== fingerprintSetupGeneration) return;
+    fingerprintSetupCommitting = false;
+    byId('drawer-fingerprint-cancel-scan').disabled = false;
     fingerprintSetupController = null;
     byId('fingerprint-scan-step').hidden = true;
     byId('fingerprint-done-step').hidden = false;
   } catch (caught) {
     if (attempt !== fingerprintSetupGeneration) return;
+    fingerprintSetupCommitting = false;
+    byId('drawer-fingerprint-cancel-scan').disabled = false;
     fingerprintSetupController = null;
     if (byId('drawer-fingerprint-sheet').hidden) return;
     byId('fingerprint-password-step').hidden = false;
