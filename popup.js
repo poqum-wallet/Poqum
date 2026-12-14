@@ -1,6 +1,8 @@
 import { isValidSegwitAddress } from './src/bitcoin-address.js';
 import { mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from './src/history-merge.js';
 import { isSupportedDappUrl } from './src/dapp-origin.js';
+import { maximumRecipientSats } from './src/send-amount.js';
+import { formatHiddenHistoryAmount, formatSignedHistoryAmount } from './src/history-amount.js';
 
 if (new URLSearchParams(location.search).has('fullscreen')) document.body.classList.add('tabbed');
 
@@ -889,7 +891,9 @@ function renderHistory() {
     amountBox.className = 'history-value';
     const amount = document.createElement('span');
     amount.className = 'history-amount';
-    amount.textContent = `${pendingBalance > 0 ? '+' : '−'}${sats(Math.abs(pendingBalance))}`;
+    amount.textContent = formatSignedHistoryAmount(Math.abs(pendingBalance), direction, {
+      networkId: activeNetworkId, showSats: balanceInSats,
+    });
     const state = document.createElement('span');
     state.className = 'history-state pending';
     state.setAttribute('aria-label', 'Unconfirmed');
@@ -903,7 +907,9 @@ function renderHistory() {
     state.append(clock, label);
     amountBox.append(amount, state);
     item.append(icon, content, amountBox);
-    item.setAttribute('aria-label', `${direction === 'received' ? 'Received' : 'Sent'} ${sats(Math.abs(pendingBalance))}, unconfirmed. Tap to refresh transaction status.`);
+    item.setAttribute('aria-label', `${direction === 'received' ? 'Received' : 'Sent'} ${formatSignedHistoryAmount(Math.abs(pendingBalance), direction, {
+      networkId: activeNetworkId, showSats: balanceInSats,
+    })}, unconfirmed. Tap to refresh transaction status.`);
     const checkWrap = document.createElement('div');
     checkWrap.className = 'history-check-wrap';
     item.addEventListener('click', async () => {
@@ -959,7 +965,9 @@ function renderHistory() {
       const item = document.createElement(tx.confirmed ? 'button' : 'div');
       if (tx.confirmed) item.type = 'button';
       item.className = `history-item ${direction}${tx.confirmed ? ' confirmed' : ' pending pending-interactive'}`;
-      if (tx.confirmed) item.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} ${balanceHidden ? 'hidden amount' : sats(amountSats)}, confirmed. Open transaction details.`);
+      if (tx.confirmed) item.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} ${balanceHidden ? 'hidden amount' : formatSignedHistoryAmount(amountSats, direction, {
+        networkId: tx.networkId || activeNetworkId, showSats: balanceInSats,
+      })}, confirmed. Open transaction details.`);
       else {
         item.setAttribute('role', 'group');
         item.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} transaction, unconfirmed`);
@@ -989,8 +997,10 @@ function renderHistory() {
       const amount = document.createElement('span');
       amount.className = 'history-amount';
       amount.textContent = balanceHidden
-        ? '•••••• sats'
-        : `${direction === 'received' ? '+' : '−'}${sats(amountSats)}`;
+        ? formatHiddenHistoryAmount({ networkId: tx.networkId || activeNetworkId, showSats: balanceInSats })
+        : formatSignedHistoryAmount(amountSats, direction, {
+          networkId: tx.networkId || activeNetworkId, showSats: balanceInSats,
+        });
       const usd = document.createElement('span');
       usd.className = 'history-usd';
       usd.textContent = balanceHidden ? '••••' : usdForSats(amountSats);
@@ -1007,7 +1017,9 @@ function renderHistory() {
         detailsButton.type = 'button';
         detailsButton.className = 'history-details-button';
         detailsButton.title = when.textContent;
-        detailsButton.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} ${balanceHidden ? 'hidden amount' : sats(amountSats)}, unconfirmed. Open transaction details.`);
+        detailsButton.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} ${balanceHidden ? 'hidden amount' : formatSignedHistoryAmount(amountSats, direction, {
+          networkId: tx.networkId || activeNetworkId, showSats: balanceInSats,
+        })}, unconfirmed. Open transaction details.`);
         detailsButton.append(content, amountBox);
         icon.classList.add('history-check-button');
         item.addEventListener('click', () => { void showTransactionDetails(tx); });
@@ -1205,9 +1217,11 @@ function renderTransactionDetails(tx) {
   const pill = byId('transaction-detail-pill');
   pill.classList.toggle('pending', !tx.confirmed);
   pill.querySelector('span').textContent = tx.confirmed ? 'Confirmed' : 'Unconfirmed';
-  byId('transaction-detail-btc').textContent = balanceHidden ? '••••••••' : `${sign}${(amountSats / 100_000_000).toFixed(8)}`;
+  byId('transaction-detail-btc').textContent = balanceHidden
+    ? '••••••••'
+    : balanceInSats ? `${sign}${amountSats.toLocaleString()}` : `${sign}${(amountSats / 100_000_000).toFixed(8)}`;
   byId('transaction-detail-btc').style.color = direction === 'sent' ? '#fb7185' : '#38bdf8';
-  byId('transaction-detail-unit').textContent = coinUnit(tx.networkId || activeNetworkId);
+  byId('transaction-detail-unit').textContent = balanceInSats ? 'sats' : coinUnit(tx.networkId || activeNetworkId);
   byId('transaction-detail-usd').textContent = balanceHidden ? '••••' : usdForSats(amountSats) ? `${usdForSats(amountSats)} USD` : '';
   byId('transaction-detail-usd').hidden = !byId('transaction-detail-usd').textContent;
   byId('transaction-detail-status').textContent = tx.confirmed ? (tx.confirmations ? `${tx.confirmations} confirmations` : 'Confirmed') : 'Waiting for a block';
@@ -1548,7 +1562,6 @@ async function createVault({ reveal = true } = {}) {
     await loadLocks();
     byId('create-dialog').close();
     if (reveal) showReceive(result);
-    else showBalanceStatus('New vault address created.', true);
     return result;
   } catch (error) {
     byId('create-status').textContent = error instanceof Error ? error.message : 'Could not create the vault.';
@@ -1710,17 +1723,17 @@ function estimatePqsbWitnessBytes(lock) {
   return stackBytes + compactSizeLength(scriptBytes) + scriptBytes;
 }
 
-function estimateSpendVsize(locks) {
+function estimateSpendVsize(locks, outputCount = 2) {
   if (!locks.length) return 0;
   const inputCount = locks.length;
-  // Two outputs, each conservatively budgeted for a 34-byte witness script hash.
-  const strippedBytes = 4 + compactSizeLength(inputCount) + inputCount * 41 + 1 + 2 * 43 + 4;
+  // Each output is conservatively budgeted for a 34-byte witness script hash.
+  const strippedBytes = 4 + compactSizeLength(inputCount) + inputCount * 41 + 1 + outputCount * 43 + 4;
   const witnessBytes = 2 + locks.reduce((total, lock) => total + estimatePqsbWitnessBytes(lock), 0);
   return Math.ceil((strippedBytes * 4 + witnessBytes) / 4);
 }
 
-function estimateSpendFee(locks) {
-  return Math.max(1_000, Math.ceil(Math.max(1, sendFeeRate) * estimateSpendVsize(locks)));
+function estimateSpendFee(locks, outputCount = 2) {
+  return Math.max(1_000, Math.ceil(Math.max(1, sendFeeRate) * estimateSpendVsize(locks, outputCount)));
 }
 
 function supportsMultiVaultSpend(lock) {
@@ -1781,7 +1794,7 @@ function findSignedSpendRecovery() {
   };
 }
 
-function chooseSpendPlan(amountSats = null, preferredLockId = null) {
+function chooseSpendPlan(amountSats = null, preferredLockId = null, allowNoChange = false) {
   const funded = getFundedSpendLocks(preferredLockId);
   if (!funded.length) return { locks: [], total: 0, fee: 0, canCover: false };
   if (amountSats === null) {
@@ -1790,11 +1803,13 @@ function chooseSpendPlan(amountSats = null, preferredLockId = null) {
     const fee = estimateSpendFee([lock]);
     return { locks: [lock], total, fee, canCover: total >= fee + 547 };
   }
+  const outputCount = allowNoChange ? 1 : 2;
+  const minChange = allowNoChange ? 0 : 546;
   for (const lock of funded) {
     const locks = [lock];
     const total = spendableValueSats(lock);
-    const fee = estimateSpendFee(locks);
-    if (total >= amountSats + fee + 546) return { locks, total, fee, canCover: true };
+    const fee = estimateSpendFee(locks, outputCount);
+    if (total >= amountSats + fee + minChange) return { locks, total, fee, canCover: true };
   }
   const compatible = funded.filter(supportsMultiVaultSpend);
   if (compatible.length) {
@@ -1804,26 +1819,26 @@ function chooseSpendPlan(amountSats = null, preferredLockId = null) {
     for (const lock of compatible) {
       locks.push(lock);
       total += spendableValueSats(lock);
-      fee = estimateSpendFee(locks);
-      if (total >= amountSats + fee + 546) return { locks, total, fee, canCover: true };
+      fee = estimateSpendFee(locks, outputCount);
+      if (total >= amountSats + fee + minChange) return { locks, total, fee, canCover: true };
     }
     const allConfirmed = funded.reduce((sum, lock) => sum + spendableValueSats(lock), 0);
-    const legacyFee = estimateSpendFee(funded);
+    const legacyFee = estimateSpendFee(funded, outputCount);
     return {
       locks,
       total,
       fee,
       canCover: false,
-      legacyOnly: allConfirmed >= amountSats + legacyFee + 546,
+      legacyOnly: allConfirmed >= amountSats + legacyFee + minChange,
     };
   }
   const lock = funded[0];
   const total = spendableValueSats(lock);
-  const fee = estimateSpendFee([lock]);
+  const fee = estimateSpendFee([lock], outputCount);
   const allConfirmed = funded.reduce((sum, candidate) => sum + spendableValueSats(candidate), 0);
   return {
     locks: [lock], total, fee, canCover: false,
-    legacyOnly: allConfirmed >= amountSats + estimateSpendFee(funded) + 546,
+    legacyOnly: allConfirmed >= amountSats + estimateSpendFee(funded, outputCount) + minChange,
   };
 }
 
@@ -1831,7 +1846,7 @@ function getMaximumSpend() {
   const locks = getFundedSpendLocks();
   const singleMaximum = locks.reduce((maximum, lock) => Math.max(
     maximum,
-    spendableValueSats(lock) - estimateSpendFee([lock]) - 546,
+    maximumRecipientSats(spendableValueSats(lock), estimateSpendFee([lock], 1)),
   ), 0);
   const compatible = locks.filter(supportsMultiVaultSpend);
   let multiTotal = 0;
@@ -1840,14 +1855,14 @@ function getMaximumSpend() {
   for (const lock of compatible) {
     selected.push(lock);
     multiTotal += spendableValueSats(lock);
-    multiMaximum = Math.max(multiMaximum, multiTotal - estimateSpendFee(selected) - 546);
+    multiMaximum = Math.max(multiMaximum, maximumRecipientSats(multiTotal, estimateSpendFee(selected, 1)));
   }
   return Math.max(singleMaximum, multiMaximum, 0);
 }
 
 function renderAmountStep() {
   const amountValue = parseSats(byId('send-amount').value);
-  const plan = chooseSpendPlan(amountValue, currentSpend?.preferredLockId);
+  const plan = chooseSpendPlan(amountValue, currentSpend?.preferredLockId, currentSpend?.maxSpend === true);
   const lock = plan.locks[0] || currentSpend?.lock || null;
   const maxAmount = getMaximumSpend();
   if (currentSpend) {
@@ -1892,7 +1907,15 @@ async function loadSendFeeEstimate(spend = currentSpend) {
     const feeRate = await fetchRecommendedFeeRate(network, 10_000);
     if (requestId !== sendFeeEstimateRequestId || currentSpend !== spend || sendStage !== 'amount') return false;
     sendFeeRate = feeRate;
-    sendFeeEstimateSats = estimateSpendFee(chooseSpendPlan(parseSats(byId('send-amount').value), spend.preferredLockId).locks);
+    const maxSpend = spend.maxSpend === true;
+    if (maxSpend) {
+      const maxAmount = getMaximumSpend();
+      byId('send-amount').value = maxAmount ? String(maxAmount) : '';
+    }
+    sendFeeEstimateSats = estimateSpendFee(
+      chooseSpendPlan(parseSats(byId('send-amount').value), spend.preferredLockId, maxSpend).locks,
+      maxSpend ? 1 : 2,
+    );
     sendFeeEstimateReady = true;
     setSendStatus('');
     renderAmountStep();
@@ -1941,7 +1964,7 @@ function openSend(preferredLockId = null, { skipRecovery = false } = {}) {
   const plan = chooseSpendPlan(null, preferredLockId);
   const selected = plan.locks[0] || null;
   const initialMax = getMaximumSpend();
-  currentSpend = selected ? { lock: selected, preferredLockId, tries: 0, sourceCanCover: initialMax > 0, selectedLocks: plan.locks } : null;
+  currentSpend = selected ? { lock: selected, preferredLockId, tries: 0, sourceCanCover: initialMax > 0, selectedLocks: plan.locks, maxSpend: false } : null;
   byId('send-view').dataset.network = activeNetworkId;
   byId('send-network').textContent = activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4';
   byId('recipient-helper').textContent = 'Paste or scan a SegWit address.';
@@ -2125,13 +2148,16 @@ byId('edit-recipient').addEventListener('click', () => { setSendStatus(''); setS
 document.querySelectorAll('[data-amount]').forEach((button) => button.addEventListener('click', () => {
   if (button.dataset.amount === 'max') {
     const max = getMaximumSpend();
+    if (currentSpend) currentSpend.maxSpend = true;
     byId('send-amount').value = max ? String(max) : '';
   } else {
+    if (currentSpend) currentSpend.maxSpend = false;
     byId('send-amount').value = button.dataset.amount;
   }
   byId('send-amount').dispatchEvent(new Event('input', { bubbles: true }));
 }));
-byId('send-amount').addEventListener('input', () => {
+byId('send-amount').addEventListener('input', (event) => {
+  if (event.isTrusted && currentSpend) currentSpend.maxSpend = false;
   const validation = byId('amount-validation');
   const raw = byId('send-amount').value.trim();
   if (!raw) {
@@ -2143,7 +2169,7 @@ byId('send-amount').addEventListener('input', () => {
   }
   const amount = parseSats(raw);
   renderAmountStep();
-  const plan = chooseSpendPlan(amount, currentSpend?.preferredLockId);
+  const plan = chooseSpendPlan(amount, currentSpend?.preferredLockId, currentSpend?.maxSpend === true);
   const valid = amount !== null && plan.canCover && plan.fee <= 20_000;
   validation.textContent = amount === null
     ? 'Enter a positive whole number of sats.'
@@ -2324,6 +2350,7 @@ byId('home-refresh-retry').addEventListener('click', () => {
 byId('coin-unit').addEventListener('click', () => {
   balanceInSats = !balanceInSats;
   renderBalance();
+  renderHistory();
 });
 byId('network').addEventListener('change', async () => {
   activeNetworkId = byId('network').value;
@@ -2492,10 +2519,11 @@ byId('transaction-detail-copy').addEventListener('click', async () => {
 async function previewCurrentSpend() {
   if (!currentSpend) return;
   const destination = byId('destination').value.trim();
-  const recipientSats = parseSats(byId('send-amount').value);
-  const plan = chooseSpendPlan(recipientSats, currentSpend.preferredLockId);
-  const lock = plan.locks[0] || currentSpend.lock;
-  const base = apiBases[lock.networkId];
+  let recipientSats = parseSats(byId('send-amount').value);
+  const maxSpend = currentSpend.maxSpend === true;
+  let plan = chooseSpendPlan(recipientSats, currentSpend.preferredLockId, maxSpend);
+  let lock = plan.locks[0] || currentSpend.lock;
+  let base = apiBases[lock.networkId];
   const button = byId('preview-spend');
   const originalButtonContent = button.innerHTML;
   const showLoading = (label) => {
@@ -2516,10 +2544,20 @@ async function previewCurrentSpend() {
     if (!plan.canCover) {
       throw new Error(plan.legacyOnly
         ? 'These older vaults can’t be combined in one send. Spend them individually or use new vaults for a combined send.'
-        : 'Not enough confirmed funds across compatible vaults for this amount, the network fee, and a fresh change vault.');
+        : maxSpend
+          ? 'Not enough confirmed funds across compatible vaults for this amount and the network fee.'
+          : 'Not enough confirmed funds across compatible vaults for this amount, the network fee, and a fresh change vault.');
     }
     const feeRate = await fetchRecommendedFeeRate(lock.networkId, 10_000);
     sendFeeRate = feeRate;
+    if (maxSpend) {
+      recipientSats = getMaximumSpend();
+      byId('send-amount').value = recipientSats ? String(recipientSats) : '';
+      plan = chooseSpendPlan(recipientSats, currentSpend.preferredLockId, true);
+      if (!plan.canCover) throw new Error('Not enough confirmed funds across compatible vaults for this amount and the network fee.');
+      lock = plan.locks[0] || currentSpend.lock;
+      base = apiBases[lock.networkId];
+    }
     const selectedInputs = [];
     const seenOutpoints = new Set();
     let inputTotalSats = 0;
@@ -2544,10 +2582,10 @@ async function previewCurrentSpend() {
       seenOutpoints.add(outpoint);
       selectedInputs.push({ lock: candidate, funding });
       inputTotalSats += funding.value;
-      feeSats = estimateSpendFee(selectedInputs.map((input) => input.lock));
-      if (inputTotalSats >= recipientSats + feeSats + 546) break;
+      feeSats = estimateSpendFee(selectedInputs.map((input) => input.lock), maxSpend ? 1 : 2);
+      if (inputTotalSats >= recipientSats + feeSats + (maxSpend ? 0 : 546)) break;
     }
-    if (inputTotalSats < recipientSats + feeSats + 546) {
+    if (inputTotalSats < recipientSats + feeSats + (maxSpend ? 0 : 546)) {
       const note = vaultsWithMultipleOutputs
         ? ' This vault has multiple confirmed outputs and cannot be spent with the current one-time signer.'
         : '';
@@ -2557,15 +2595,15 @@ async function previewCurrentSpend() {
       throw new Error('These older PQSB vaults can only be spent one at a time.');
     }
     if (feeSats > 20_000) throw new Error(`Current estimated fee is ${sats(feeSats)}, above the 20,000 sat limit.`);
-    const changeSats = inputTotalSats - recipientSats - feeSats;
-    if (changeSats < 546) throw new Error('This amount leaves too little for a fresh PQSB change vault after the network fee. Lower the amount.');
+    const changeSats = maxSpend ? 0 : inputTotalSats - recipientSats - feeSats;
+    if (!maxSpend && changeSats < 546) throw new Error('This amount leaves too little for a fresh PQSB change vault after the network fee. Lower the amount.');
     const signingLock = selectedInputs[0].lock;
-    let changeLock = currentSpend.changeLock;
-    if (changeLock) {
+    let changeLock = maxSpend ? null : currentSpend.changeLock;
+    if (!maxSpend && changeLock) {
       const savedChangeLock = await sendMessage({ type: 'pqsb:get-lock-info', lockId: changeLock.id });
       if (!savedChangeLock?.ok || !savedChangeLock.found || savedChangeLock.address !== changeLock.address) changeLock = null;
     }
-    if (!changeLock) {
+    if (!maxSpend && !changeLock) {
       showLoading('Creating fresh change vault…');
       const created = await sendMessage({
         type: 'pqsb:create-lock', level: signingLock.level, networkId: signingLock.networkId,
@@ -2576,8 +2614,8 @@ async function previewCurrentSpend() {
       await loadLocks();
     }
     currentSpend.changeLock = changeLock;
-    currentSpend.changeLockId = changeLock.id;
-    currentSpend.changeDestination = changeLock.address;
+    currentSpend.changeLockId = changeLock?.id || null;
+    currentSpend.changeDestination = changeLock?.address || null;
     showLoading('Preparing transaction…');
     const randomValues = crypto.getRandomValues(new Uint32Array(selectedInputs.length + 1));
     const locktime = 500_000_000 + (randomValues[0] % 536_870_912);
@@ -2586,19 +2624,20 @@ async function previewCurrentSpend() {
       vout: Number(funding.vout),
       amountSats: Number(funding.value),
     }));
+    const buildRequest = {
+      fundingOutputs, locktime, feeSats, destination, networkId: signingLock.networkId,
+      ...(maxSpend ? {} : { recipientSats, changeDestination: changeLock.address }),
+    };
     const built = await withTimeout(sendMessage({
       type: 'pqsb:build-spend',
-      request: {
-        fundingOutputs, locktime, recipientSats, feeSats, destination,
-        changeDestination: changeLock.address, networkId: signingLock.networkId,
-      },
+      request: buildRequest,
     }), 30_000, 'PQSB preview took too long. Close and reopen the send form, then try again.');
     if (!built?.ok) throw new Error(built?.error || 'Could not prepare the spend transaction.');
     currentSpend = {
       ...currentSpend,
       lock: signingLock,
       destination,
-      recipientSats,
+      recipientSats: built.sendSats,
       inputs: selectedInputs.map(({ lock: inputLock, funding }, index) => {
         const sequence = 1 + (randomValues[index + 1] % 0x7fff_fffe);
         return { lock: inputLock, funding, cursor: sequence, signed: false };
@@ -2672,9 +2711,8 @@ async function previewCurrentSpend() {
     for (const [label, value] of [
       ['Vaults used', `${selectedInputs.length} separate PQSB vaults`],
       ...selectedInputs.map(({ lock: inputLock }, index) => [`Vault ${index + 1}`, `Level ${inputLock.level} · ${inputLock.address}`]),
-      ['Change to fresh vault', changeLock.address],
-      ...(!dappPaymentRequestId ? [['Returned amount', coinAmount(built.changeSats, signingLock.networkId)]] : []),
-      ...(signingLock.networkId === 'mainnet' ? [['Mainnet', 'This transaction moves real BTC.']] : []),
+      ...(!maxSpend ? [['Change to fresh vault', changeLock.address]] : []),
+      ...(!maxSpend && !dappPaymentRequestId ? [['Returned amount', coinAmount(built.changeSats, signingLock.networkId)]] : []),
     ]) {
       const row = document.createElement('div');
       row.className = 'send-summary-row';

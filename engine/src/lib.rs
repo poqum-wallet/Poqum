@@ -1754,7 +1754,8 @@ pub unsafe extern "C" fn pqsb_free_result(ptr: *mut u8) {
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_num, limits_for};
+    use super::{build_spend, encode_num, limits_for, BitcoinTx};
+    use serde_json::json;
 
     #[test]
     fn script_number_encoding_matches_bitcoin_minimal_form() {
@@ -1775,5 +1776,44 @@ mod tests {
         assert_eq!(limits_for(87).unwrap(), [55, 59, 59, 59, 59, 59, 59, 59]);
         assert_eq!(limits_for(88).unwrap()[0], 55);
         assert_eq!(limits_for(95).unwrap(), [55, 58, 59, 59, 59, 59, 59, 59]);
+    }
+
+    #[test]
+    fn max_spend_builds_one_recipient_output_and_uses_balance_minus_fee() {
+        let built = build_spend(&json!({
+            "fundingOutputs": [{ "txid": "12".repeat(32), "vout": 0, "amountSats": 100_000 }],
+            "locktime": 500_000_000,
+            "feeSats": 1_500,
+            "destination": "tb1qd0qrkwwvtjtuumn9rjktcpzvcnwkgey8rc4rku",
+            "networkId": "testnet4"
+        }))
+        .unwrap();
+
+        assert_eq!(built["sendSats"], json!(98_500));
+        assert_eq!(built["changeSats"], json!(0));
+        assert!(built["changeDestination"].is_null());
+        let tx = BitcoinTx::parse(&hex::decode(built["txHex"].as_str().unwrap()).unwrap()).unwrap();
+        assert_eq!(tx.outputs.len(), 1);
+        assert_eq!(tx.outputs[0].value, 98_500);
+    }
+
+    #[test]
+    fn regular_send_keeps_a_separate_change_output() {
+        let built = build_spend(&json!({
+            "fundingOutputs": [{ "txid": "12".repeat(32), "vout": 0, "amountSats": 100_000 }],
+            "locktime": 500_000_000,
+            "recipientSats": 97_000,
+            "feeSats": 1_500,
+            "destination": "tb1qd0qrkwwvtjtuumn9rjktcpzvcnwkgey8rc4rku",
+            "changeDestination": "tb1qd0qrkwwvtjtuumn9rjktcpzvcnwkgey8rc4rku",
+            "networkId": "testnet4"
+        }))
+        .unwrap();
+
+        assert_eq!(built["sendSats"], json!(97_000));
+        assert_eq!(built["changeSats"], json!(1_500));
+        let tx = BitcoinTx::parse(&hex::decode(built["txHex"].as_str().unwrap()).unwrap()).unwrap();
+        assert_eq!(tx.outputs.len(), 2);
+        assert_eq!(tx.outputs[1].value, 1_500);
     }
 }

@@ -1999,13 +1999,13 @@ async function signSpend(message) {
   if (selectedInput.lockId !== message.lockId) throw new Error('The selected PQSB signer does not match the transaction input.');
   const lock = locks[selectedInput.lockId];
   const changeLock = typeof message.changeLockId === 'string' ? locks[message.changeLockId] : null;
-  if (!changeLock || !changeLock.address || !changeLock.lock) {
+  if (message.changeLockId && (!changeLock || !changeLock.address || !changeLock.lock)) {
     throw new Error('The fresh PQSB change vault could not be found in this extension profile. Review the spend again to create it.');
   }
-  if (changeLock.networkId !== networkId || seenLockIds.has(changeLock.id) || changeLock.spentBy || changeLock.lock?.spent_by) {
+  if (changeLock && (changeLock.networkId !== networkId || seenLockIds.has(changeLock.id) || changeLock.spentBy || changeLock.lock?.spent_by)) {
     throw new Error('The PQSB change vault is used or belongs to a different network. Review the spend again.');
   }
-  if (message.changeDestination && message.changeDestination !== changeLock.address) {
+  if (message.changeDestination && (!changeLock || message.changeDestination !== changeLock.address)) {
     throw new Error('The change address does not match the saved PQSB change vault. Review the spend again.');
   }
   const core = await (corePromise ??= loadPqsbWasm());
@@ -2019,7 +2019,7 @@ async function signSpend(message) {
     recipientSats: Number(message.recipientSats),
     feeSats: Number(message.feeSats),
     destination: message.destination,
-    changeDestination: changeLock.address,
+    changeDestination: changeLock?.address,
     txHex: message.txHex,
     startSequence: Number(message.startSequence || 1),
     startLocktime: Number(message.startLocktime),
