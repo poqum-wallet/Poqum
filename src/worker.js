@@ -11,6 +11,8 @@ import { DERIVATION_VERSION, deriveVaultEntropy, keyringFormat, normalizeRecover
 
 let corePromise;
 let lockWriteQueue = Promise.resolve();
+let walletLockGeneration = 0;
+let walletSessionQueue = Promise.resolve();
 let nextRecoveryRequestAt = 0;
 const recoveryProviderCooldownUntil = new Map();
 const recoveryProviderBackoffMs = new Map();
@@ -1397,10 +1399,15 @@ async function touchWalletSession() {
 }
 
 async function lockWalletSession(announce = false) {
+  walletLockGeneration += 1;
   cachedPassphrase = null;
   cachedKey = null;
-  await chrome.storage.session.remove(SESSION_KEY);
-  if (chrome.alarms?.clear) await chrome.alarms.clear(AUTO_LOCK_ALARM);
+  const task = walletSessionQueue.then(async () => {
+    await chrome.storage.session.remove(SESSION_KEY);
+    if (chrome.alarms?.clear) await chrome.alarms.clear(AUTO_LOCK_ALARM);
+  });
+  walletSessionQueue = task.catch(() => {});
+  await task;
   if (announce) chrome.runtime.sendMessage({ type: 'pqsb:wallet-auto-locked' }).catch(() => {});
   return { locked: true };
 }
@@ -1561,14 +1568,26 @@ async function createWalletPassword(message) {
 }
 
 async function unlockWallet(message) {
+  const lockGeneration = walletLockGeneration;
   const passphrase = typeof message.passphrase === 'string' ? message.passphrase : '';
   const stored = await chrome.storage.local.get(WALLET_KEY);
   const config = stored[WALLET_KEY];
   if (!config) throw new Error('This wallet has not been set up yet. Create a password first.');
   const { key } = await decryptWallet(config, passphrase);
-  await chrome.storage.session.set({ [SESSION_KEY]: passphrase });
-  cachedPassphrase = passphrase;
-  cachedKey = key;
+  const task = walletSessionQueue.then(async () => {
+    if (lockGeneration !== walletLockGeneration) {
+      throw new Error('The wallet locked during unlock. Enter your password again.');
+    }
+    await chrome.storage.session.set({ [SESSION_KEY]: passphrase });
+    if (lockGeneration !== walletLockGeneration) {
+      await chrome.storage.session.remove(SESSION_KEY);
+      throw new Error('The wallet locked during unlock. Enter your password again.');
+    }
+    cachedPassphrase = passphrase;
+    cachedKey = key;
+  });
+  walletSessionQueue = task.catch(() => {});
+  await task;
   await touchWalletSession();
   return { unlocked: true, walletRevision: config.salt };
 }
@@ -1576,7 +1595,9 @@ async function unlockWallet(message) {
 async function saveBiometricUnlock(message) {
   const task = lockWriteQueue.then(async () => {
     if (walletErasing) throw new Error('The wallet changed during fingerprint setup. Try again.');
+    if (!cachedPassphrase) throw new Error('The wallet locked during fingerprint setup. Unlock the wallet and try again.');
     const stored = await chrome.storage.local.get(WALLET_KEY);
+    if (!cachedPassphrase) throw new Error('The wallet locked during fingerprint setup. Unlock the wallet and try again.');
     if (!stored[WALLET_KEY] || stored[WALLET_KEY].salt !== message.walletRevision) {
       throw new Error('The wallet changed during fingerprint setup. Try again.');
     }

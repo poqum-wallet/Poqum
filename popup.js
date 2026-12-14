@@ -2433,6 +2433,7 @@ chrome.runtime.onMessage.addListener((message) => {
   }
   if (message?.type !== 'pqsb:wallet-auto-locked') return;
   closeSettingsDrawer();
+  closeFingerprintSheet(true);
   showSecurity('unlock');
   byId('unlock-password').value = '';
   byId('unlock-error').textContent = 'Wallet locked after inactivity.';
@@ -2491,7 +2492,7 @@ byId('open-addresses-page').addEventListener('click', () => {
   });
 });
 byId('open-backup-page').addEventListener('click', () => showDrawerPage('backup'));
-byId('lock-wallet-menu').addEventListener('click', async () => { await sendMessage({ type: 'pqsb:lock-wallet' }); closeSettingsDrawer(); showSecurity('unlock'); });
+byId('lock-wallet-menu').addEventListener('click', async () => { await sendMessage({ type: 'pqsb:lock-wallet' }); closeSettingsDrawer(); closeFingerprintSheet(true); showSecurity('unlock'); });
 byId('create-settings').addEventListener('click', () => {
   byId('create-dialog').close();
   settingsDrawer.inert = false;
@@ -3481,8 +3482,9 @@ document.querySelectorAll('[data-auto-lock-min]').forEach((button) => button.add
 let fingerprintSetupController = null;
 let fingerprintSetupGeneration = 0;
 let fingerprintSetupCommitting = false;
-function closeFingerprintSheet() {
-  if (fingerprintSetupCommitting) return;
+function closeFingerprintSheet(force = false) {
+  if (fingerprintSetupCommitting && !force) return;
+  fingerprintSetupCommitting = false;
   fingerprintSetupGeneration += 1;
   fingerprintSetupController?.abort();
   fingerprintSetupController = null;
