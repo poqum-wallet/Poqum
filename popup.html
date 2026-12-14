@@ -29,10 +29,16 @@
         <button id="create-wallet-password" class="security-primary" type="button" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><span>Create password</span></button>
       </section>
       <section id="password-unlock" class="security-panel unlock-panel" hidden>
-        <div class="security-hero"><span class="security-mark"><video id="unlock-logo-video" class="security-logo-animation" muted playsinline preload="auto" aria-hidden="true" poster="icons/pq-owl-app-icon-dark.svg"><source src="media/pq-splash-wink.mp4" type="video/mp4"></video></span><h1 id="unlock-title">Welcome back</h1><p>Enter your password to unlock Poqum Wallet.</p></div>
-        <div id="unlock-password-field" class="security-field"><label for="unlock-password">Password</label><div class="security-input"><input id="unlock-password" type="password" autocomplete="current-password" placeholder="Password"><button type="button" class="password-visibility" data-password-target="unlock-password" aria-label="Show password"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></div></div>
+        <div class="security-hero"><span class="security-mark"><video id="unlock-logo-video" class="security-logo-animation" muted playsinline preload="auto" aria-hidden="true" poster="icons/pq-owl-app-icon-dark.svg"><source src="media/pq-splash-wink.mp4" type="video/mp4"></video></span><h1 id="unlock-title">Welcome back</h1><p id="unlock-description">Enter your password to unlock.</p></div>
+        <div id="unlock-password-field" class="security-field"><div class="security-input"><input id="unlock-password" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password"><button type="button" class="password-visibility" data-password-target="unlock-password" aria-label="Show password"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></div></div>
         <p id="unlock-error" class="security-error unlock-error" role="alert" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.8 20h18.4L12 3Z"/><path d="M12 9v5m0 3h.01"/></svg><span></span></p>
-        <button id="unlock-wallet" class="security-primary" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 7.5-2"/></svg><span>Unlock wallet</span></button>
+        <div class="unlock-actions">
+          <button id="unlock-wallet" class="security-primary" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 7.5-2"/></svg><span>Unlock wallet</span></button>
+          <button id="unlock-fingerprint" class="fingerprint-button" type="button" aria-label="Unlock with fingerprint" title="Unlock with fingerprint" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4 M14 13.12c0 2.38 0 6.38-1 8.88 M17.29 21.02c.12-.6.43-2.3.5-3.02 M2 12a10 10 0 0 1 18-6 M21.8 16c.2-2 .131-5.354 0-6 M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2 M8.65 22c.21-.66.45-1.32.57-2 M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>
+          </button>
+        </div>
+        <p id="fingerprint-login-status" class="fingerprint-login-status" aria-live="polite" hidden></p>
         <button id="forgot-password" class="security-text-button" type="button">Forgot password?</button>
       </section>
       <section id="password-success" class="security-success" hidden aria-labelledby="password-success-title">
@@ -147,11 +153,17 @@
             <section class="drawer-card drawer-security-card">
               <button id="drawer-change-password" class="drawer-row" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-4 4 3 3"/></svg><span>Change password</span><b>›</b></button>
               <div class="drawer-card-divider"></div>
+              <div class="drawer-row drawer-fingerprint-row">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4 M14 13.12c0 2.38 0 6.38-1 8.88 M17.29 21.02c.12-.6.43-2.3.5-3.02 M2 12a10 10 0 0 1 18-6 M21.8 16c.2-2 .131-5.354 0-6 M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2 M8.65 22c.21-.66.45-1.32.57-2 M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>
+                <span class="drawer-fingerprint-copy"><strong>Fingerprint unlock</strong><small id="drawer-fingerprint-description">Unlock without typing your password</small></span>
+                <button id="drawer-fingerprint-toggle" class="drawer-switch" type="button" role="switch" aria-checked="false" aria-label="Fingerprint unlock"></button>
+              </div>
+              <div class="drawer-card-divider"></div>
               <div class="drawer-row drawer-auto-lock-row"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 3h6"/></svg><span>Auto-lock</span><button id="drawer-auto-lock-toggle" class="drawer-switch" type="button" role="switch" aria-checked="true" aria-label="Auto-lock"></button></div>
               <div id="drawer-auto-lock-options" class="drawer-auto-lock-options"><span>Lock after</span><div class="drawer-auto-lock-times" role="group" aria-label="Auto-lock timeout"><button type="button" data-auto-lock-min="1">1 min</button><button type="button" data-auto-lock-min="5" class="active">5 min</button><button type="button" data-auto-lock-min="15">15 min</button><button type="button" data-auto-lock-min="30">30 min</button></div></div>
             </section>
             <div class="drawer-section-label">Advanced</div>
-            <section class="drawer-card">
+            <section class="drawer-card drawer-level-card">
               <div><strong>Security level for new vaults</strong><p>Applies to new vaults only. Vaults you already created don’t change.</p></div>
               <div class="drawer-level-grid"><button type="button" class="drawer-level" data-level="64">64</button><button type="button" class="drawer-level" data-level="72">72 · default</button><button type="button" class="drawer-level" data-level="80">80</button><button type="button" class="drawer-level" data-level="87">87</button><button type="button" class="drawer-level" data-level="88">88</button><button type="button" class="drawer-level" data-level="95">95</button></div>
               <button id="drawer-save-level" class="drawer-primary" type="button" hidden>Save default</button>
@@ -184,6 +196,32 @@
           <input id="drawer-confirm-password" type="password" autocomplete="new-password" placeholder="Confirm new password" aria-label="Confirm new password">
           <p id="drawer-password-status" class="drawer-status" role="status" aria-live="polite"></p>
           <button id="drawer-save-password" class="drawer-primary" type="button">Update password</button>
+        </section>
+      </div>
+      <div id="drawer-fingerprint-sheet" class="drawer-password-sheet fingerprint-sheet" hidden>
+        <button id="drawer-fingerprint-backdrop" class="drawer-password-backdrop" type="button" aria-label="Close fingerprint setup"></button>
+        <section class="drawer-password-card fingerprint-sheet-card" role="dialog" aria-modal="true" aria-labelledby="fingerprint-sheet-title">
+          <span class="drawer-sheet-handle"></span>
+          <div id="fingerprint-password-step">
+            <h2 id="fingerprint-sheet-title">Turn on fingerprint unlock</h2>
+            <p class="fingerprint-sheet-copy">Confirm your password first. Your password still works as a backup.</p>
+            <input id="drawer-fingerprint-password" type="password" autocomplete="current-password" placeholder="Current password">
+            <p id="drawer-fingerprint-error" class="fingerprint-sheet-error" role="alert" hidden></p>
+            <button id="drawer-fingerprint-continue" class="drawer-primary" type="button">Continue</button>
+          </div>
+          <div id="fingerprint-scan-step" class="fingerprint-scan-step" hidden>
+            <h2>Touch the sensor</h2>
+            <p class="fingerprint-sheet-copy">Place your finger on the fingerprint reader to finish.</p>
+            <div class="fingerprint-scan-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4 M14 13.12c0 2.38 0 6.38-1 8.88 M17.29 21.02c.12-.6.43-2.3.5-3.02 M2 12a10 10 0 0 1 18-6 M21.8 16c.2-2 .131-5.354 0-6 M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2 M8.65 22c.21-.66.45-1.32.57-2 M9 6.8a6 6 0 0 1 9 5.2v2"/></svg></div>
+            <p id="fingerprint-scan-status" class="fingerprint-scan-status" role="status" aria-live="polite">Scanning…</p>
+            <button id="drawer-fingerprint-cancel-scan" class="drawer-text-button" type="button">Cancel</button>
+          </div>
+          <div id="fingerprint-done-step" class="fingerprint-done-step" hidden>
+            <span class="fingerprint-done-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+            <h2>Fingerprint unlock is on</h2>
+            <p class="fingerprint-sheet-copy">Next time, touch the sensor on the unlock screen. Your password still works.</p>
+            <button id="drawer-fingerprint-done" class="drawer-primary" type="button">Done</button>
+          </div>
         </section>
       </div>
     </section>

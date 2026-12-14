@@ -16,6 +16,7 @@ const recoveryProviderCooldownUntil = new Map();
 const recoveryProviderBackoffMs = new Map();
 const LOCKS_KEY = 'pq-wallet-pqsb-locks-v1';
 const WALLET_KEY = 'pq-wallet-encrypted-wallet-v1';
+const BIOMETRIC_UNLOCK_KEY = 'pq-wallet-biometric-unlock-v1';
 const SESSION_KEY = 'pq-wallet-unlock-session-v1';
 const DAPP_CONNECTIONS_KEY = 'pq-wallet-active-dapp-connections-v1';
 const DAPP_PENDING_KEY = 'pq-wallet-pending-dapp-requests-v1';
@@ -1587,9 +1588,12 @@ async function changeWalletPassword(message) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const key = await deriveWalletKey(newPassphrase, salt, ['encrypt', 'decrypt']);
     const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(wallet)));
-    await chrome.storage.local.set({ [WALLET_KEY]: {
-      ...stored[WALLET_KEY], salt: toBase64(salt), iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(ciphertext)),
-    } });
+    await chrome.storage.local.set({
+      [WALLET_KEY]: {
+        ...stored[WALLET_KEY], salt: toBase64(salt), iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(ciphertext)),
+      },
+      [BIOMETRIC_UNLOCK_KEY]: null,
+    });
     await chrome.storage.session.set({ [SESSION_KEY]: newPassphrase });
     cachedPassphrase = newPassphrase;
     cachedKey = key;
@@ -1636,7 +1640,7 @@ async function eraseWallet() {
       cachedPassphrase = null;
       cachedKey = null;
       await pendingDappWriteQueue.catch(() => {});
-      await chrome.storage.local.remove([WALLET_KEY, LOCKS_KEY, HISTORY_KEY, SNAPSHOT_KEY, SIGNED_DAPP_REQUESTS_KEY, DAPP_PAYMENT_RESULTS_KEY]);
+      await chrome.storage.local.remove([WALLET_KEY, LOCKS_KEY, HISTORY_KEY, SNAPSHOT_KEY, SIGNED_DAPP_REQUESTS_KEY, DAPP_PAYMENT_RESULTS_KEY, BIOMETRIC_UNLOCK_KEY]);
       await chrome.storage.session.remove([SESSION_KEY, DAPP_PENDING_KEY]);
       for (const requestMap of Object.values(pendingDappMaps)) {
         for (const [requestId, pending] of requestMap) {
