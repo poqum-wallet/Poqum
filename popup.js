@@ -3519,6 +3519,11 @@ byId('drawer-fingerprint-toggle').addEventListener('click', async () => {
   byId('drawer-fingerprint-sheet').hidden = false;
   byId('drawer-fingerprint-password').focus();
 });
+byId('drawer-fingerprint-password').addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  if (!byId('drawer-fingerprint-continue').disabled) byId('drawer-fingerprint-continue').click();
+});
 byId('drawer-fingerprint-continue').addEventListener('click', async (event) => {
   const button = event.currentTarget;
   const password = byId('drawer-fingerprint-password').value;

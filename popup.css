@@ -1240,3 +1240,24 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 @media(prefers-reduced-motion:reduce){.fingerprint-button[data-state="scanning"],.fingerprint-scan-mark{animation:none}}
 @media(prefers-reduced-motion:reduce){.drawer-screen{animation:none}}
 @media(prefers-reduced-motion:reduce){.flow-view:not([hidden]),.send-step-enter-forward,.send-step-enter-backward{animation:none}}
+
+/* Keep the settings drawer aligned with the wallet column in wide surfaces. */
+.settings-drawer { position: fixed; }
+.settings-drawer-panel {
+  left: 50%;
+  right: auto;
+  width: min(380px, 100vw);
+  transform: translateX(100%);
+}
+.settings-drawer.is-open .settings-drawer-panel { transform: translateX(-50%); }
+html.fullscreen .settings-drawer-panel {
+  left: 50%;
+  transform: translateX(-50%);
+  transition: none;
+}
+html.sidepanel .settings-drawer-panel {
+  left: 0;
+  transform: translateX(100%);
+  transition: none;
+}
+html.sidepanel .settings-drawer.is-open .settings-drawer-panel { transform: translateX(0); }
