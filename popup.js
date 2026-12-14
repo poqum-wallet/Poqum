@@ -3,7 +3,7 @@ import { mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from 
 import { isSupportedDappUrl } from './src/dapp-origin.js';
 import { maximumRecipientSats } from './src/send-amount.js';
 import { formatHiddenHistoryAmount, formatSignedHistoryAmount } from './src/history-amount.js';
-import { disableBiometricUnlock, enableBiometricUnlock, getBiometricPassphrase, hasBiometricUnlock } from './src/biometric-unlock.js';
+import { enableBiometricUnlock, getBiometricPassphrase, hasBiometricUnlock } from './src/biometric-unlock.js';
 
 if (new URLSearchParams(location.search).has('fullscreen')) document.body.classList.add('tabbed');
 
@@ -3147,7 +3147,8 @@ byId('unlock-wallet').addEventListener('click', async () => {
     unlockPasswordNotice = incorrectPassword ? 'Incorrect password. Try again.' : '';
     renderUnlockDescription();
     if (incorrectPassword) {
-      byId('unlock-error').hidden = true;
+      byId('unlock-error').querySelector('span').textContent = 'Incorrect password. Try again.';
+      byId('unlock-error').hidden = false;
     } else {
       byId('unlock-error').querySelector('span').textContent = error instanceof Error ? error.message : 'Could not unlock this wallet.';
       byId('unlock-error').hidden = false;
@@ -3483,7 +3484,7 @@ let fingerprintSetupController = null;
 let fingerprintSetupGeneration = 0;
 let fingerprintSetupCommitting = false;
 function closeFingerprintSheet(force = false) {
-  if (fingerprintSetupCommitting && !force) return;
+  if (fingerprintSetupCommitting && force !== true) return;
   fingerprintSetupCommitting = false;
   fingerprintSetupGeneration += 1;
   fingerprintSetupController?.abort();
@@ -3509,7 +3510,8 @@ byId('drawer-fingerprint-toggle').addEventListener('click', async () => {
   const enabled = toggle.getAttribute('aria-checked') === 'true';
   if (enabled) {
     try {
-      await disableBiometricUnlock();
+      const result = await sendMessage({ type: 'pqsb:disable-biometric-unlock' });
+      if (!result?.ok) throw new Error(result?.error || 'Could not turn off fingerprint unlock.');
       await loadDrawerFingerprint();
     } catch (error) {
       showDrawerStatus('drawer-level-status', error instanceof Error ? error.message : 'Could not turn off fingerprint unlock.');
@@ -3538,7 +3540,7 @@ byId('drawer-fingerprint-continue').addEventListener('click', async (event) => {
   const attempt = ++fingerprintSetupGeneration;
   fingerprintSetupCommitting = false;
   try {
-    const result = await sendMessage({ type: 'pqsb:unlock-wallet', passphrase: password });
+    const result = await sendMessage({ type: 'pqsb:verify-wallet-password', passphrase: password });
     if (attempt !== fingerprintSetupGeneration) return;
     if (!result?.ok) throw new Error(result?.error || 'Could not confirm your password.');
     byId('fingerprint-password-step').hidden = true;
@@ -3551,7 +3553,7 @@ byId('drawer-fingerprint-continue').addEventListener('click', async (event) => {
       persist: async (record, walletRevision) => {
         fingerprintSetupCommitting = true;
         byId('drawer-fingerprint-cancel-scan').disabled = true;
-        const saved = await sendMessage({ type: 'pqsb:save-biometric-unlock', record, walletRevision });
+        const saved = await sendMessage({ type: 'pqsb:save-biometric-unlock', record, walletRevision, setupGeneration: result.setupGeneration });
         if (!saved?.ok) throw new Error(saved?.error || 'Could not save fingerprint unlock.');
       },
     });

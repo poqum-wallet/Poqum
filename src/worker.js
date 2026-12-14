@@ -13,6 +13,7 @@ let corePromise;
 let lockWriteQueue = Promise.resolve();
 let walletLockGeneration = 0;
 let walletSessionQueue = Promise.resolve();
+let biometricSetupGeneration = 0;
 let nextRecoveryRequestAt = 0;
 const recoveryProviderCooldownUntil = new Map();
 const recoveryProviderBackoffMs = new Map();
@@ -1574,38 +1575,85 @@ async function unlockWallet(message) {
   const config = stored[WALLET_KEY];
   if (!config) throw new Error('This wallet has not been set up yet. Create a password first.');
   const { key } = await decryptWallet(config, passphrase);
-  const task = walletSessionQueue.then(async () => {
-    if (lockGeneration !== walletLockGeneration) {
-      throw new Error('The wallet locked during unlock. Enter your password again.');
+  const task = lockWriteQueue.then(async () => {
+    if (walletErasing) throw new Error('The wallet changed during unlock. Enter your password again.');
+    const latest = await chrome.storage.local.get(WALLET_KEY);
+    if (walletErasing) throw new Error('The wallet changed during unlock. Enter your password again.');
+    if (!latest[WALLET_KEY] || latest[WALLET_KEY].salt !== config.salt) {
+      throw new Error('The wallet changed during unlock. Enter your password again.');
     }
-    await chrome.storage.session.set({ [SESSION_KEY]: passphrase });
-    if (lockGeneration !== walletLockGeneration) {
-      await chrome.storage.session.remove(SESSION_KEY);
-      throw new Error('The wallet locked during unlock. Enter your password again.');
-    }
-    cachedPassphrase = passphrase;
-    cachedKey = key;
+    const sessionTask = walletSessionQueue.then(async () => {
+      if (lockGeneration !== walletLockGeneration) {
+        throw new Error('The wallet locked during unlock. Enter your password again.');
+      }
+      await chrome.storage.session.set({ [SESSION_KEY]: passphrase });
+      if (lockGeneration !== walletLockGeneration) {
+        await chrome.storage.session.remove(SESSION_KEY);
+        throw new Error('The wallet locked during unlock. Enter your password again.');
+      }
+      cachedPassphrase = passphrase;
+      cachedKey = key;
+    });
+    walletSessionQueue = sessionTask.catch(() => {});
+    await sessionTask;
   });
-  walletSessionQueue = task.catch(() => {});
+  lockWriteQueue = task.catch(() => {});
   await task;
   await touchWalletSession();
   return { unlocked: true, walletRevision: config.salt };
 }
 
+async function verifyWalletPassword(message) {
+  const setupGeneration = ++biometricSetupGeneration;
+  const passphrase = typeof message.passphrase === 'string' ? message.passphrase : '';
+  const stored = await chrome.storage.local.get(WALLET_KEY);
+  const config = stored[WALLET_KEY];
+  if (!config) throw new Error('This wallet has not been set up yet. Create a password first.');
+  await decryptWallet(config, passphrase);
+  const latest = await chrome.storage.local.get(WALLET_KEY);
+  if (!latest[WALLET_KEY] || latest[WALLET_KEY].salt !== config.salt) {
+    throw new Error('The wallet changed during password confirmation. Try again.');
+  }
+  return { verified: true, walletRevision: config.salt, setupGeneration };
+}
+
 async function saveBiometricUnlock(message) {
+  const lockGeneration = walletLockGeneration;
   const task = lockWriteQueue.then(async () => {
     if (walletErasing) throw new Error('The wallet changed during fingerprint setup. Try again.');
-    if (!cachedPassphrase) throw new Error('The wallet locked during fingerprint setup. Unlock the wallet and try again.');
-    const stored = await chrome.storage.local.get(WALLET_KEY);
-    if (!cachedPassphrase) throw new Error('The wallet locked during fingerprint setup. Unlock the wallet and try again.');
+    if (message.setupGeneration !== biometricSetupGeneration) {
+      throw new Error('Fingerprint setup was cancelled. Try again.');
+    }
+    if (lockGeneration !== walletLockGeneration || !cachedPassphrase) {
+      throw new Error('The wallet locked during fingerprint setup. Unlock the wallet and try again.');
+    }
+    const stored = await chrome.storage.local.get([WALLET_KEY, BIOMETRIC_UNLOCK_KEY]);
+    if (message.setupGeneration !== biometricSetupGeneration) {
+      throw new Error('Fingerprint setup was cancelled. Try again.');
+    }
+    if (lockGeneration !== walletLockGeneration || !cachedPassphrase) {
+      throw new Error('The wallet locked during fingerprint setup. Unlock the wallet and try again.');
+    }
     if (!stored[WALLET_KEY] || stored[WALLET_KEY].salt !== message.walletRevision) {
       throw new Error('The wallet changed during fingerprint setup. Try again.');
     }
-    if (!message.record || message.record.version !== 1 || typeof message.record.credentialId !== 'string') {
+    if (stored[BIOMETRIC_UNLOCK_KEY]) throw new Error('Fingerprint unlock is already enabled.');
+    if (!message.record || message.record.version !== 1 || typeof message.record.credentialId !== 'string'
+      || message.record.walletRevision !== message.walletRevision) {
       throw new Error('Fingerprint setup record is invalid.');
     }
     await chrome.storage.local.set({ [BIOMETRIC_UNLOCK_KEY]: message.record });
     return { saved: true };
+  });
+  lockWriteQueue = task.catch(() => {});
+  return task;
+}
+
+async function disableBiometricUnlock() {
+  biometricSetupGeneration += 1;
+  const task = lockWriteQueue.then(async () => {
+    await chrome.storage.local.remove(BIOMETRIC_UNLOCK_KEY);
+    return { disabled: true };
   });
   lockWriteQueue = task.catch(() => {});
   return task;
@@ -2268,8 +2316,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         ? completeOnboarding()
       : message?.type === 'pqsb:unlock-wallet'
         ? unlockWallet(message)
+      : message?.type === 'pqsb:verify-wallet-password'
+        ? verifyWalletPassword(message)
       : message?.type === 'pqsb:save-biometric-unlock'
         ? saveBiometricUnlock(message)
+      : message?.type === 'pqsb:disable-biometric-unlock'
+        ? disableBiometricUnlock()
       : message?.type === 'pqsb:change-wallet-password'
         ? changeWalletPassword(message)
       : message?.type === 'pqsb:get-auto-lock-settings'

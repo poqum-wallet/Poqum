@@ -1,5 +1,7 @@
 const BIOMETRIC_UNLOCK_KEY = 'pq-wallet-biometric-unlock-v1';
+const WALLET_KEY = 'pq-wallet-encrypted-wallet-v1';
 const BIOMETRIC_INFO = new TextEncoder().encode('Poqum Wallet biometric unlock v1');
+const BIOMETRIC_RP_ID = 'poqum-wallet.github.io';
 
 function toBase64Url(bytes) {
   let binary = '';
@@ -48,8 +50,10 @@ function requireAuthenticator(credentials, cryptoApi) {
 }
 
 export async function hasBiometricUnlock(storage = chrome.storage.local) {
-  const stored = await storage.get(BIOMETRIC_UNLOCK_KEY);
-  return Boolean(stored[BIOMETRIC_UNLOCK_KEY]?.credentialId);
+  const stored = await storage.get([BIOMETRIC_UNLOCK_KEY, WALLET_KEY]);
+  const record = stored[BIOMETRIC_UNLOCK_KEY];
+  return Boolean(record?.credentialId && record.walletRevision
+    && stored[WALLET_KEY]?.salt === record.walletRevision);
 }
 
 export async function disableBiometricUnlock(storage = chrome.storage.local) {
@@ -66,6 +70,7 @@ export async function enableBiometricUnlock(passphrase, {
 } = {}) {
   requireAuthenticator(credentials, cryptoApi);
   if (typeof passphrase !== 'string' || passphrase.length === 0) throw new Error('Enter your password.');
+  if (typeof walletRevision !== 'string' || walletRevision.length === 0) throw new Error('The wallet changed during fingerprint setup. Try again.');
   if (await hasBiometricUnlock(storage)) throw new Error('Fingerprint unlock is already enabled.');
   if (typeof credentials.create !== 'function') throw new Error('Fingerprint unlock isn’t available in this browser. Use your password instead.');
 
@@ -76,7 +81,7 @@ export async function enableBiometricUnlock(passphrase, {
   const credential = await credentials.create({
     publicKey: {
       challenge: bytesBuffer(challenge),
-      rp: { name: 'Poqum Wallet' },
+      rp: { id: BIOMETRIC_RP_ID, name: 'Poqum Wallet' },
       user: { id: bytesBuffer(userId), name: 'poqum-wallet', displayName: 'Poqum Wallet' },
       pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
       authenticatorSelection: {
@@ -97,6 +102,7 @@ export async function enableBiometricUnlock(passphrase, {
     const assertion = await credentials.get({
       publicKey: {
         challenge: bytesBuffer(randomBytes(cryptoApi, 32)),
+        rpId: BIOMETRIC_RP_ID,
         allowCredentials: [{ type: 'public-key', id: new Uint8Array(credential.rawId) }],
         userVerification: 'required',
         timeout: 60_000,
@@ -121,6 +127,7 @@ export async function enableBiometricUnlock(passphrase, {
   throwIfAborted(signal);
   await persist({
     version: 1,
+    walletRevision,
     credentialId: toBase64Url(new Uint8Array(credential.rawId)),
     prfSalt: toBase64Url(prfSalt),
     keySalt: toBase64Url(keySalt),
@@ -141,14 +148,18 @@ export async function getBiometricPassphrase({
   signal,
 } = {}) {
   requireAuthenticator(credentials, cryptoApi);
-  const stored = await storage.get(BIOMETRIC_UNLOCK_KEY);
+  const stored = await storage.get([BIOMETRIC_UNLOCK_KEY, WALLET_KEY]);
   const record = stored[BIOMETRIC_UNLOCK_KEY];
   if (!record?.credentialId || record.version !== 1) throw new Error('Fingerprint unlock isn’t set up. Enter your password instead.');
+  if (!record.walletRevision || stored[WALLET_KEY]?.salt !== record.walletRevision) {
+    throw new Error('Fingerprint unlock belongs to a different wallet. Enter your password instead.');
+  }
 
   const credentialId = fromBase64Url(record.credentialId);
   const assertion = await credentials.get({
     publicKey: {
       challenge: bytesBuffer(randomBytes(cryptoApi, 32)),
+      rpId: BIOMETRIC_RP_ID,
       allowCredentials: [{ type: 'public-key', id: bytesBuffer(credentialId) }],
       userVerification: 'required',
       timeout: 60_000,
