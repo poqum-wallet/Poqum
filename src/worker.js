@@ -1570,7 +1570,24 @@ async function unlockWallet(message) {
   cachedPassphrase = passphrase;
   cachedKey = key;
   await touchWalletSession();
-  return { unlocked: true };
+  return { unlocked: true, walletRevision: config.iv };
+}
+
+async function saveBiometricUnlock(message) {
+  const task = lockWriteQueue.then(async () => {
+    if (walletErasing) throw new Error('The wallet changed during fingerprint setup. Try again.');
+    const stored = await chrome.storage.local.get(WALLET_KEY);
+    if (!stored[WALLET_KEY] || stored[WALLET_KEY].iv !== message.walletRevision) {
+      throw new Error('The wallet changed during fingerprint setup. Try again.');
+    }
+    if (!message.record || message.record.version !== 1 || typeof message.record.credentialId !== 'string') {
+      throw new Error('Fingerprint setup record is invalid.');
+    }
+    await chrome.storage.local.set({ [BIOMETRIC_UNLOCK_KEY]: message.record });
+    return { saved: true };
+  });
+  lockWriteQueue = task.catch(() => {});
+  return task;
 }
 
 async function changeWalletPassword(message) {
@@ -2230,6 +2247,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         ? completeOnboarding()
       : message?.type === 'pqsb:unlock-wallet'
         ? unlockWallet(message)
+      : message?.type === 'pqsb:save-biometric-unlock'
+        ? saveBiometricUnlock(message)
       : message?.type === 'pqsb:change-wallet-password'
         ? changeWalletPassword(message)
       : message?.type === 'pqsb:get-auto-lock-settings'

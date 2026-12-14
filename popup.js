@@ -3474,7 +3474,9 @@ document.querySelectorAll('[data-auto-lock-min]').forEach((button) => button.add
   catch (error) { byId('drawer-level-status').textContent = error instanceof Error ? error.message : 'Could not save auto-lock settings.'; byId('drawer-level-status').className = 'drawer-status error'; }
 }));
 let fingerprintSetupController = null;
+let fingerprintSetupGeneration = 0;
 function closeFingerprintSheet() {
+  fingerprintSetupGeneration += 1;
   fingerprintSetupController?.abort();
   fingerprintSetupController = null;
   byId('drawer-fingerprint-sheet').hidden = true;
@@ -3517,18 +3519,29 @@ byId('drawer-fingerprint-continue').addEventListener('click', async (event) => {
     return;
   }
   button.disabled = true;
+  const attempt = ++fingerprintSetupGeneration;
   try {
     const result = await sendMessage({ type: 'pqsb:unlock-wallet', passphrase: password });
+    if (attempt !== fingerprintSetupGeneration) return;
     if (!result?.ok) throw new Error(result?.error || 'Could not confirm your password.');
     byId('fingerprint-password-step').hidden = true;
     byId('fingerprint-scan-step').hidden = false;
     byId('fingerprint-scan-status').textContent = 'Scanning…';
     fingerprintSetupController = new AbortController();
-    await enableBiometricUnlock(password, { signal: fingerprintSetupController.signal });
+    await enableBiometricUnlock(password, {
+      signal: fingerprintSetupController.signal,
+      walletRevision: result.walletRevision,
+      persist: async (record, walletRevision) => {
+        const saved = await sendMessage({ type: 'pqsb:save-biometric-unlock', record, walletRevision });
+        if (!saved?.ok) throw new Error(saved?.error || 'Could not save fingerprint unlock.');
+      },
+    });
+    if (attempt !== fingerprintSetupGeneration) return;
     fingerprintSetupController = null;
     byId('fingerprint-scan-step').hidden = true;
     byId('fingerprint-done-step').hidden = false;
   } catch (caught) {
+    if (attempt !== fingerprintSetupGeneration) return;
     fingerprintSetupController = null;
     if (byId('drawer-fingerprint-sheet').hidden) return;
     byId('fingerprint-password-step').hidden = false;
@@ -3538,7 +3551,7 @@ byId('drawer-fingerprint-continue').addEventListener('click', async (event) => {
       : 'Could not turn on fingerprint unlock. Use your password instead.';
     error.hidden = false;
   } finally {
-    button.disabled = false;
+    if (attempt === fingerprintSetupGeneration) button.disabled = false;
   }
 });
 function closeDrawerPasswordSheet() {

@@ -61,6 +61,8 @@ export async function enableBiometricUnlock(passphrase, {
   storage = chrome.storage.local,
   cryptoApi = crypto,
   signal,
+  walletRevision,
+  persist = (record) => storage.set({ [BIOMETRIC_UNLOCK_KEY]: record }),
 } = {}) {
   requireAuthenticator(credentials, cryptoApi);
   if (typeof passphrase !== 'string' || passphrase.length === 0) throw new Error('Enter your password.');
@@ -70,6 +72,7 @@ export async function enableBiometricUnlock(passphrase, {
   const challenge = randomBytes(cryptoApi, 32);
   const prfSalt = randomBytes(cryptoApi, 32);
   const userId = randomBytes(cryptoApi, 16);
+  throwIfAborted(signal);
   const credential = await credentials.create({
     publicKey: {
       challenge: bytesBuffer(challenge),
@@ -86,6 +89,7 @@ export async function enableBiometricUnlock(passphrase, {
     },
     signal,
   });
+  throwIfAborted(signal);
   if (!credential?.rawId) throw new Error('Fingerprint unlock wasn’t completed. Use your password instead.');
 
   let prfOutput = getPrfOutput(credential);
@@ -100,6 +104,7 @@ export async function enableBiometricUnlock(passphrase, {
       },
       signal,
     });
+    throwIfAborted(signal);
     prfOutput = getPrfOutput(assertion);
   }
   if (!prfOutput) throw new Error('This device can’t securely unlock Poqum with fingerprint. Use your password instead.');
@@ -107,19 +112,26 @@ export async function enableBiometricUnlock(passphrase, {
   const keySalt = randomBytes(cryptoApi, 32);
   const iv = randomBytes(cryptoApi, 12);
   const key = await deriveEncryptionKey(cryptoApi, prfOutput, keySalt);
+  throwIfAborted(signal);
   const ciphertext = await cryptoApi.subtle.encrypt(
     { name: 'AES-GCM', iv },
     key,
     new TextEncoder().encode(passphrase),
   );
-  await storage.set({ [BIOMETRIC_UNLOCK_KEY]: {
+  throwIfAborted(signal);
+  await persist({
     version: 1,
     credentialId: toBase64Url(new Uint8Array(credential.rawId)),
     prfSalt: toBase64Url(prfSalt),
     keySalt: toBase64Url(keySalt),
     iv: toBase64Url(iv),
     ciphertext: toBase64Url(new Uint8Array(ciphertext)),
-  } });
+  }, walletRevision);
+}
+
+function throwIfAborted(signal) {
+  if (!signal?.aborted) return;
+  throw signal.reason || new DOMException('Fingerprint setup was cancelled.', 'AbortError');
 }
 
 export async function getBiometricPassphrase({
