@@ -2699,7 +2699,6 @@ async function previewCurrentSpend() {
       ...selectedInputs.map(({ lock: inputLock }, index) => [`Vault ${index + 1}`, `Level ${inputLock.level} · ${inputLock.address}`]),
       ...(!maxSpend ? [['Change to fresh vault', changeLock.address]] : []),
       ...(!maxSpend && !dappPaymentRequestId ? [['Returned amount', coinAmount(built.changeSats, signingLock.networkId)]] : []),
-      ...(signingLock.networkId === 'mainnet' ? [['Mainnet', 'This transaction moves real BTC.']] : []),
     ]) {
       const row = document.createElement('div');
       row.className = 'send-summary-row';
