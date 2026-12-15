@@ -160,6 +160,7 @@
               </div>
               <div class="drawer-card-divider"></div>
               <div class="drawer-row drawer-auto-lock-row"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 3h6"/></svg><span class="drawer-auto-lock-copy"><strong>Auto-lock</strong><button id="drawer-auto-lock-summary" type="button">After 5 min · Change</button></span><button id="drawer-auto-lock-toggle" class="drawer-switch" type="button" role="switch" aria-checked="true" aria-label="Auto-lock"></button></div>
+              <p id="drawer-auto-lock-status" class="drawer-status" role="status" aria-live="polite"></p>
             </section>
             <div class="drawer-section-label">Advanced</div>
             <section class="drawer-card drawer-level-card">
@@ -199,6 +200,7 @@
           <h2 id="drawer-options-title">Auto-lock</h2>
           <p id="drawer-options-description" class="drawer-description">Wallet locks after this much inactivity.</p>
           <div id="drawer-auto-lock-options" class="drawer-auto-lock-times" role="group" aria-label="Auto-lock timeout"><button type="button" data-auto-lock-min="1">1 min</button><button type="button" data-auto-lock-min="5">5 min</button><button type="button" data-auto-lock-min="15">15 min</button><button type="button" data-auto-lock-min="30">30 min</button></div>
+          <p id="drawer-auto-lock-options-status" class="drawer-status" role="status" aria-live="polite"></p>
           <div id="drawer-level-options" class="drawer-level-grid" role="group" aria-label="Security level for new vaults" hidden><button type="button" class="drawer-level" data-level="64">64</button><button type="button" class="drawer-level" data-level="72">72 · default</button><button type="button" class="drawer-level" data-level="80">80</button><button type="button" class="drawer-level" data-level="87">87</button><button type="button" class="drawer-level" data-level="88">88</button><button type="button" class="drawer-level" data-level="95">95</button></div>
           <p id="drawer-level-status" class="drawer-status" role="status" aria-live="polite"></p>
           <button id="drawer-options-done" class="drawer-primary" type="button">Done</button>

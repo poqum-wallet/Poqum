@@ -3494,6 +3494,10 @@ async function loadDrawerAutoLock() {
   summary.hidden = !enabled;
   summary.textContent = enabled ? `After ${minutes} min · Change` : '';
   document.querySelectorAll('[data-auto-lock-min]').forEach((button) => button.classList.toggle('active', Number(button.dataset.autoLockMin) === minutes));
+  for (const id of ['drawer-auto-lock-status', 'drawer-auto-lock-options-status']) {
+    byId(id).textContent = '';
+    byId(id).className = 'drawer-status';
+  }
 }
 
 let drawerOptionsMode = null;
@@ -3508,6 +3512,8 @@ function openDrawerOptionsSheet(mode) {
   byId('drawer-level-options').hidden = !isLevel;
   byId('drawer-level-status').textContent = '';
   byId('drawer-level-status').className = 'drawer-status';
+  byId('drawer-auto-lock-options-status').textContent = '';
+  byId('drawer-auto-lock-options-status').className = 'drawer-status';
   byId('drawer-options-sheet').hidden = false;
   byId('drawer-options-done').focus();
 }
@@ -3612,7 +3618,7 @@ byId('drawer-change-password').addEventListener('click', () => {
 byId('drawer-auto-lock-toggle').addEventListener('click', async () => {
   const enabled = byId('drawer-auto-lock-toggle').getAttribute('aria-checked') !== 'true';
   try { await saveDrawerAutoLock(enabled, Number(document.querySelector('[data-auto-lock-min].active')?.dataset.autoLockMin) || 5); }
-  catch (error) { showBalanceStatus(error instanceof Error ? error.message : 'Could not save auto-lock settings.'); }
+  catch (error) { showDrawerStatus('drawer-auto-lock-status', error instanceof Error ? error.message : 'Could not save auto-lock settings.'); }
 });
 byId('drawer-auto-lock-summary').addEventListener('click', () => openDrawerOptionsSheet('auto-lock'));
 byId('drawer-open-level-options').addEventListener('click', async () => {
@@ -3637,7 +3643,7 @@ byId('drawer-options-done').addEventListener('click', async () => {
 document.querySelectorAll('[data-auto-lock-min]').forEach((button) => button.addEventListener('click', async () => {
   if (byId('drawer-auto-lock-toggle').getAttribute('aria-checked') !== 'true') return;
   try { await saveDrawerAutoLock(true, Number(button.dataset.autoLockMin)); }
-  catch (error) { byId('drawer-level-status').textContent = error instanceof Error ? error.message : 'Could not save auto-lock settings.'; byId('drawer-level-status').className = 'drawer-status error'; }
+  catch (error) { showDrawerStatus('drawer-auto-lock-options-status', error instanceof Error ? error.message : 'Could not save auto-lock settings.'); }
 }));
 let fingerprintSetupController = null;
 let fingerprintSetupGeneration = 0;
