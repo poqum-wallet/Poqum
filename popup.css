@@ -323,8 +323,11 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 .home-view .history-icon { width: 34px; height: 34px; border-radius: 10px; }
 .diagnostics-first-open{position:absolute;inset:0;z-index:40;display:flex;align-items:flex-end;justify-content:center}
 .diagnostics-first-open[hidden]{display:none!important}
-.diagnostics-first-open-backdrop{position:absolute;inset:0;background:#05040ab8}
-.diagnostics-first-open-panel{position:relative;width:100%;padding:10px 20px 22px;border-top:1px solid #26243a;border-radius:26px 26px 0 0;background:#14131f;box-shadow:0 -18px 45px #0009}
+.diagnostics-first-open-backdrop{position:absolute;inset:0;background:#05040ab8;animation:diagnostics-first-open-fade .2s ease-out both}
+.diagnostics-first-open-panel{position:relative;width:100%;padding:10px 20px 22px;border-top:1px solid #26243a;border-radius:26px 26px 0 0;background:#14131f;box-shadow:0 -18px 45px #0009;animation:diagnostics-first-open-slide-up .26s cubic-bezier(.2,.8,.2,1) both}
+@keyframes diagnostics-first-open-fade{from{opacity:0}to{opacity:1}}
+@keyframes diagnostics-first-open-slide-up{from{opacity:.7;transform:translateY(28px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.diagnostics-first-open-backdrop,.diagnostics-first-open-panel{animation:none}}
 .diagnostics-first-open-panel>.drawer-sheet-handle{margin:0 auto 16px}
 .diagnostics-first-open-icon{width:44px;height:44px;display:grid;place-items:center;border:1px solid #6f78ff59;border-radius:14px;color:#b9a6ff;background:#6f78ff24}
 .diagnostics-first-open-icon svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}

@@ -3889,11 +3889,13 @@ async function initializeWalletContent() {
     await openDappPaymentReview();
   } else {
     showView('home');
+    window.setTimeout(() => {
+      void showDiagnosticsFirstOpenNotice().catch(() => {});
+    }, 650);
     showPersistentFingerprintSetup();
     if (locks.length) await refreshBalances({ showChecking: false });
     else renderHistory();
     await resumeQrCameraAfterPermission();
-    await showDiagnosticsFirstOpenNotice();
   }
 }
 
