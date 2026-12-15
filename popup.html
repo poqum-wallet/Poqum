@@ -159,15 +159,20 @@
                 <button id="drawer-fingerprint-toggle" class="drawer-switch" type="button" role="switch" aria-checked="false" aria-label="Fingerprint unlock"></button>
               </div>
               <div class="drawer-card-divider"></div>
-              <div class="drawer-row drawer-auto-lock-row"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 3h6"/></svg><span>Auto-lock</span><button id="drawer-auto-lock-toggle" class="drawer-switch" type="button" role="switch" aria-checked="true" aria-label="Auto-lock"></button></div>
-              <div id="drawer-auto-lock-options" class="drawer-auto-lock-options"><span>Lock after</span><div class="drawer-auto-lock-times" role="group" aria-label="Auto-lock timeout"><button type="button" data-auto-lock-min="1">1 min</button><button type="button" data-auto-lock-min="5" class="active">5 min</button><button type="button" data-auto-lock-min="15">15 min</button><button type="button" data-auto-lock-min="30">30 min</button></div></div>
+              <div class="drawer-row drawer-auto-lock-row"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 3h6"/></svg><span class="drawer-auto-lock-copy"><strong>Auto-lock</strong><button id="drawer-auto-lock-summary" type="button">After 5 min · Change</button></span><button id="drawer-auto-lock-toggle" class="drawer-switch" type="button" role="switch" aria-checked="true" aria-label="Auto-lock"></button></div>
             </section>
             <div class="drawer-section-label">Advanced</div>
             <section class="drawer-card drawer-level-card">
-              <div><strong>Security level for new vaults</strong><p>Applies to new vaults only. Vaults you already created don’t change.</p></div>
-              <div class="drawer-level-grid"><button type="button" class="drawer-level" data-level="64">64</button><button type="button" class="drawer-level" data-level="72">72 · default</button><button type="button" class="drawer-level" data-level="80">80</button><button type="button" class="drawer-level" data-level="87">87</button><button type="button" class="drawer-level" data-level="88">88</button><button type="button" class="drawer-level" data-level="95">95</button></div>
-              <button id="drawer-save-level" class="drawer-primary" type="button" hidden>Save default</button>
-              <p id="drawer-level-status" class="drawer-status" role="status" aria-live="polite"></p>
+              <button id="drawer-open-level-options" class="drawer-level-summary" type="button"><span><strong>Security level for new vaults</strong><small id="drawer-level-summary">72 · default</small></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+            </section>
+            <div class="drawer-section-label">Diagnostics</div>
+            <section class="drawer-card drawer-diagnostics-card">
+              <div class="drawer-diagnostics-row">
+                <strong>Share diagnostics</strong>
+                <button id="drawer-diagnostics-toggle" class="drawer-switch" type="button" role="switch" aria-checked="false" aria-label="Share diagnostics"></button>
+              </div>
+              <p class="drawer-diagnostics-copy">Sends error reports and masked usage data to help us fix bugs. <a class="drawer-privacy-link" href="https://github.com/poqum-wallet/Poqum/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer">Privacy policy</a></p>
+              <p id="drawer-diagnostics-status" class="drawer-status" role="status" aria-live="polite"></p>
             </section>
           </div>
         </section>
@@ -185,6 +190,18 @@
               <i class="network-sheet-dot" aria-hidden="true"></i><span><strong>Testnet 4</strong><small>Test coins with no real value.</small></span><i class="network-sheet-radio" aria-hidden="true"></i>
             </button>
           </div>
+        </section>
+      </div>
+      <div id="drawer-options-sheet" class="drawer-password-sheet drawer-options-sheet" hidden>
+        <button id="drawer-options-backdrop" class="drawer-password-backdrop" type="button" aria-label="Close settings options"></button>
+        <section class="drawer-password-card drawer-options-card" role="dialog" aria-modal="true" aria-labelledby="drawer-options-title">
+          <span class="drawer-sheet-handle"></span>
+          <h2 id="drawer-options-title">Auto-lock</h2>
+          <p id="drawer-options-description" class="drawer-description">Wallet locks after this much inactivity.</p>
+          <div id="drawer-auto-lock-options" class="drawer-auto-lock-times" role="group" aria-label="Auto-lock timeout"><button type="button" data-auto-lock-min="1">1 min</button><button type="button" data-auto-lock-min="5">5 min</button><button type="button" data-auto-lock-min="15">15 min</button><button type="button" data-auto-lock-min="30">30 min</button></div>
+          <div id="drawer-level-options" class="drawer-level-grid" role="group" aria-label="Security level for new vaults" hidden><button type="button" class="drawer-level" data-level="64">64</button><button type="button" class="drawer-level" data-level="72">72 · default</button><button type="button" class="drawer-level" data-level="80">80</button><button type="button" class="drawer-level" data-level="87">87</button><button type="button" class="drawer-level" data-level="88">88</button><button type="button" class="drawer-level" data-level="95">95</button></div>
+          <p id="drawer-level-status" class="drawer-status" role="status" aria-live="polite"></p>
+          <button id="drawer-options-done" class="drawer-primary" type="button">Done</button>
         </section>
       </div>
       <div id="drawer-password-sheet" class="drawer-password-sheet" hidden>

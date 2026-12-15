@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Effective date: December 10, 2026**
+**Effective date: December 15, 2026**
 
 Poqum Wallet is a browser extension for creating and managing Bitcoin vaults. It
 does not require an account with Poqum, and the project does not operate a
@@ -78,13 +78,23 @@ receives normal website request information, and any issue you submit may be
 public. Do not include recovery phrases, passwords, private keys, or other
 sensitive wallet information in an issue.
 
-## Analytics and retention
+## Optional diagnostics
 
-The extension does not include advertising, analytics, or telemetry. Locally
-stored wallet data remains in your browser profile until you erase the wallet
-or remove the extension data. Exported backup files are saved where you choose
-and are outside the extension's control. Third-party providers determine how
-long they retain their own request data.
+Diagnostics are enabled by default and can be turned off in Settings. The
+extension sends error reports and masked session replays from its own interface
+to Sentry, our diagnostics provider. Replay masks visible text and form input,
+blocks recovery words and wallet-address elements, and excludes network request
+recordings. Error reports exclude fetch and XHR breadcrumbs, user information,
+cookies, and request headers. Sentry receives the network connection's source
+IP when the extension sends an event, but the SDK does not attach it to the
+event as user information. Diagnostics are not required to use the wallet.
+Firefox requires its optional technical and interaction data permission before
+diagnostics can be enabled.
+
+Locally stored wallet data remains in your browser profile until you erase the
+wallet or remove the extension data. Exported backup files are saved where you
+choose and are outside the extension's control. Third-party providers determine
+how long they retain their own request data.
 
 ## Contact and changes
 

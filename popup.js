@@ -1,4 +1,3 @@
-import './sentry-ui.js';
 import { isValidSegwitAddress } from './src/bitcoin-address.js';
 import { mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from './src/history-merge.js';
 import { isSupportedDappUrl } from './src/dapp-origin.js';
@@ -8,6 +7,32 @@ import { enableBiometricUnlock, getBiometricPassphrase, hasBiometricUnlock } fro
 
 const popupQuery = new URLSearchParams(location.search);
 const fingerprintFlow = popupQuery.get('fingerprint-flow');
+const DIAGNOSTICS_KEY = 'pq-wallet-diagnostics-enabled';
+const firefoxDataPermissionSupported = typeof globalThis.browser?.runtime?.getBrowserInfo === 'function';
+let sentryUiModulePromise = null;
+async function getSentryUiModule() {
+  sentryUiModulePromise ||= import('./sentry-ui.js');
+  return sentryUiModulePromise;
+}
+async function initializeSentryUi() {
+  const stored = await chrome.storage.local.get(DIAGNOSTICS_KEY);
+  if (stored[DIAGNOSTICS_KEY] === false) return false;
+  if (firefoxDataPermissionSupported) {
+    const permissions = await browser.permissions.getAll();
+    if (!permissions.data_collection?.includes('technicalAndInteraction')) return false;
+  }
+  return (await getSentryUiModule()).initializeSentryUi();
+}
+async function stopSentryUi() {
+  if (sentryUiModulePromise) await (await sentryUiModulePromise).stopSentryUi();
+}
+void initializeSentryUi().catch(() => {});
+chrome.storage.onChanged?.addListener((changes, areaName) => {
+  if (areaName !== 'local' || !changes[DIAGNOSTICS_KEY]) return;
+  const action = changes[DIAGNOSTICS_KEY].newValue === true ? initializeSentryUi : stopSentryUi;
+  void action().catch(() => {});
+  void loadDrawerDiagnostics().catch(() => {});
+});
 const isFirefoxActionPopup = Boolean(globalThis.browser?.sidebarAction)
   && !popupQuery.has('fullscreen') && popupQuery.get('surface') !== 'sidepanel';
 if (popupQuery.has('fullscreen')) document.body.classList.add('tabbed');
@@ -3272,7 +3297,7 @@ function showDrawerPage(page) {
   const views = { home: 'settings-menu-home', addresses: 'drawer-addresses', backup: 'drawer-backup', settings: 'drawer-settings' };
   for (const [name, id] of Object.entries(views)) byId(id).hidden = name !== page;
   byId('drawer-close').hidden = page !== 'home';
-  if (page === 'settings') { loadDrawerLevel(); loadDrawerAutoLock(); loadDrawerFingerprint().catch(() => {}); }
+  if (page === 'settings') { loadDrawerLevel(); loadDrawerAutoLock(); loadDrawerFingerprint().catch(() => {}); loadDrawerDiagnostics().catch(() => {}); }
 }
 
 let persistentFingerprintSetupStarted = false;
@@ -3451,8 +3476,9 @@ async function loadDrawerLevel() {
     button.classList.toggle('active', Number(button.dataset.level) === level);
     button.dataset.saved = String(level);
   });
-  byId('drawer-save-level').hidden = true;
+  byId('drawer-level-summary').textContent = level === 72 ? '72 · default' : String(level);
   byId('drawer-level-status').textContent = '';
+  byId('drawer-level-status').className = 'drawer-status';
 }
 
 async function loadDrawerAutoLock() {
@@ -3463,10 +3489,34 @@ async function loadDrawerAutoLock() {
   const toggle = byId('drawer-auto-lock-toggle');
   toggle.setAttribute('aria-checked', String(enabled));
   toggle.classList.toggle('enabled', enabled);
-  const options = byId('drawer-auto-lock-options');
-  options.classList.toggle('disabled', !enabled);
-  options.inert = !enabled;
+  const summary = byId('drawer-auto-lock-summary');
+  summary.disabled = !enabled;
+  summary.hidden = !enabled;
+  summary.textContent = enabled ? `After ${minutes} min · Change` : '';
   document.querySelectorAll('[data-auto-lock-min]').forEach((button) => button.classList.toggle('active', Number(button.dataset.autoLockMin) === minutes));
+}
+
+let drawerOptionsMode = null;
+function openDrawerOptionsSheet(mode) {
+  drawerOptionsMode = mode;
+  const isLevel = mode === 'level';
+  byId('drawer-options-title').textContent = isLevel ? 'Security level for new vaults' : 'Lock after';
+  byId('drawer-options-description').textContent = isLevel
+    ? 'Applies to new vaults only. Vaults you already created don’t change.'
+    : 'Wallet locks after this much inactivity.';
+  byId('drawer-auto-lock-options').hidden = isLevel;
+  byId('drawer-level-options').hidden = !isLevel;
+  byId('drawer-level-status').textContent = '';
+  byId('drawer-level-status').className = 'drawer-status';
+  byId('drawer-options-sheet').hidden = false;
+  byId('drawer-options-done').focus();
+}
+
+function closeDrawerOptionsSheet() {
+  byId('drawer-options-sheet').hidden = true;
+  if (drawerOptionsMode === 'level') byId('drawer-open-level-options').focus({ preventScroll: true });
+  else byId('drawer-auto-lock-summary').focus({ preventScroll: true });
+  drawerOptionsMode = null;
 }
 
 async function loadDrawerFingerprint() {
@@ -3479,6 +3529,38 @@ async function loadDrawerFingerprint() {
     : 'Unlock without typing your password';
 }
 
+async function loadDrawerDiagnostics() {
+  const stored = await chrome.storage.local.get(DIAGNOSTICS_KEY);
+  let enabled = stored[DIAGNOSTICS_KEY] !== false;
+  if (firefoxDataPermissionSupported) {
+    const permissions = await browser.permissions.getAll();
+    enabled = enabled && permissions.data_collection?.includes('technicalAndInteraction') === true;
+  }
+  const toggle = byId('drawer-diagnostics-toggle');
+  toggle.setAttribute('aria-checked', String(enabled));
+  toggle.classList.toggle('enabled', enabled);
+  const status = byId('drawer-diagnostics-status');
+  status.textContent = '';
+  status.className = 'drawer-status';
+}
+
+async function setDrawerDiagnostics(enabled) {
+  if (firefoxDataPermissionSupported) {
+    const permission = { data_collection: ['technicalAndInteraction'] };
+    if (enabled) {
+      const granted = await browser.permissions.request(permission);
+      if (!granted) throw new Error('Firefox did not grant permission to share diagnostics.');
+    }
+  }
+  await chrome.storage.local.set({ [DIAGNOSTICS_KEY]: enabled });
+  if (enabled) await initializeSentryUi();
+  else {
+    await stopSentryUi();
+    if (firefoxDataPermissionSupported) await browser.permissions.remove({ data_collection: ['technicalAndInteraction'] });
+  }
+  await loadDrawerDiagnostics();
+}
+
 async function saveDrawerAutoLock(enabled, minutes) {
   const result = await sendMessage({ type: 'pqsb:set-auto-lock-settings', enabled, minutes });
   if (!result?.ok) throw new Error(result?.error || 'Could not save auto-lock settings.');
@@ -3486,6 +3568,19 @@ async function saveDrawerAutoLock(enabled, minutes) {
 }
 
 document.querySelectorAll('.drawer-back').forEach((button) => button.addEventListener('click', () => showDrawerPage('home')));
+byId('drawer-diagnostics-toggle').addEventListener('click', async () => {
+  const toggle = byId('drawer-diagnostics-toggle');
+  const enabled = toggle.getAttribute('aria-checked') !== 'true';
+  const status = byId('drawer-diagnostics-status');
+  toggle.disabled = true;
+  status.textContent = '';
+  try { await setDrawerDiagnostics(enabled); }
+  catch (error) {
+    await loadDrawerDiagnostics();
+    status.textContent = error instanceof Error ? error.message : 'Could not update diagnostics settings.';
+    status.className = 'drawer-status error';
+  } finally { toggle.disabled = false; }
+});
 document.querySelectorAll('[data-address-filter]').forEach((button) => button.addEventListener('click', () => {
   drawerAddressFilter = button.dataset.addressFilter;
   document.querySelectorAll('[data-address-filter]').forEach((item) => item.classList.toggle('active', item === button));
@@ -3517,7 +3612,27 @@ byId('drawer-change-password').addEventListener('click', () => {
 byId('drawer-auto-lock-toggle').addEventListener('click', async () => {
   const enabled = byId('drawer-auto-lock-toggle').getAttribute('aria-checked') !== 'true';
   try { await saveDrawerAutoLock(enabled, Number(document.querySelector('[data-auto-lock-min].active')?.dataset.autoLockMin) || 5); }
-  catch (error) { byId('drawer-level-status').textContent = error instanceof Error ? error.message : 'Could not save auto-lock settings.'; byId('drawer-level-status').className = 'drawer-status error'; }
+  catch (error) { showBalanceStatus(error instanceof Error ? error.message : 'Could not save auto-lock settings.'); }
+});
+byId('drawer-auto-lock-summary').addEventListener('click', () => openDrawerOptionsSheet('auto-lock'));
+byId('drawer-open-level-options').addEventListener('click', async () => {
+  await loadDrawerLevel();
+  openDrawerOptionsSheet('level');
+});
+byId('drawer-options-backdrop').addEventListener('click', closeDrawerOptionsSheet);
+byId('drawer-options-done').addEventListener('click', async () => {
+  if (drawerOptionsMode !== 'level') return closeDrawerOptionsSheet();
+  const selected = document.querySelector('.drawer-level.active');
+  const level = Number(selected?.dataset.level);
+  if (!SUPPORTED_LEVELS.includes(level)) return;
+  try {
+    await chrome.storage.local.set({ [LEVEL_KEY]: level });
+    defaultLevel = level;
+    await loadDrawerLevel();
+    closeDrawerOptionsSheet();
+  } catch (error) {
+    showDrawerStatus('drawer-level-status', error instanceof Error ? error.message : 'Could not save the default security level.');
+  }
 });
 document.querySelectorAll('[data-auto-lock-min]').forEach((button) => button.addEventListener('click', async () => {
   if (byId('drawer-auto-lock-toggle').getAttribute('aria-checked') !== 'true') return;
@@ -3656,19 +3771,9 @@ byId('drawer-save-password').addEventListener('click', async (event) => {
 });
 document.querySelectorAll('.drawer-level').forEach((button) => button.addEventListener('click', () => {
   document.querySelectorAll('.drawer-level').forEach((item) => item.classList.toggle('active', item === button));
-  byId('drawer-save-level').hidden = Number(button.dataset.level) === Number(button.dataset.saved);
+  byId('drawer-level-status').textContent = '';
+  byId('drawer-level-status').className = 'drawer-status';
 }));
-byId('drawer-save-level').addEventListener('click', async () => {
-  const selected = document.querySelector('.drawer-level.active');
-  const level = Number(selected?.dataset.level);
-  if (!SUPPORTED_LEVELS.includes(level)) return;
-  await chrome.storage.local.set({ [LEVEL_KEY]: level });
-  document.querySelectorAll('.drawer-level').forEach((button) => { button.dataset.saved = String(level); });
-  byId('drawer-save-level').hidden = true;
-  byId('drawer-level-status').textContent = `Default saved: level ${level}`;
-  byId('drawer-level-status').className = 'drawer-status success';
-  defaultLevel = level;
-});
 document.querySelectorAll('.drawer-backup-form input').forEach((input) => input.addEventListener('input', () => {
   const passphrase = byId('drawer-backup-passphrase');
   const confirmation = byId('drawer-backup-confirm');

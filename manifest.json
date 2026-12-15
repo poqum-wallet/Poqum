@@ -43,6 +43,6 @@
   "optional_permissions": ["clipboardRead"],
   "host_permissions": ["https://mempool.space/*", "https://blockstream.info/*", "https://api.coingecko.com/*", "https://poqum-wallet.github.io/*", "https://o4508399609184256.ingest.us.sentry.io/*"],
   "content_security_policy": {
-    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; worker-src 'self' blob:"
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; worker-src 'self'"
   }
 }
