@@ -8,6 +8,7 @@ import { enableBiometricUnlock, getBiometricPassphrase, hasBiometricUnlock } fro
 const popupQuery = new URLSearchParams(location.search);
 const fingerprintFlow = popupQuery.get('fingerprint-flow');
 const DIAGNOSTICS_KEY = 'pq-wallet-diagnostics-enabled';
+const DIAGNOSTICS_NOTICE_KEY = 'pq-wallet-diagnostics-first-open-notice-shown';
 const firefoxDataPermissionSupported = typeof globalThis.browser?.runtime?.getBrowserInfo === 'function';
 let sentryUiModulePromise = null;
 async function getSentryUiModule() {
@@ -3550,6 +3551,38 @@ async function loadDrawerDiagnostics() {
   status.className = 'drawer-status';
 }
 
+let diagnosticsFirstOpenShowing = false;
+async function showDiagnosticsFirstOpenNotice() {
+  if (diagnosticsFirstOpenShowing || popupQuery.has('fingerprint-flow') || dappPaymentRequestId) return;
+  const stored = await chrome.storage.local.get([DIAGNOSTICS_KEY, DIAGNOSTICS_NOTICE_KEY]);
+  if (stored[DIAGNOSTICS_NOTICE_KEY] === true) return;
+
+  let enabled = stored[DIAGNOSTICS_KEY];
+  if (enabled === undefined) {
+    enabled = true;
+    if (firefoxDataPermissionSupported) {
+      const permissions = await browser.permissions.getAll();
+      enabled = permissions.data_collection?.includes('technicalAndInteraction') === true;
+    }
+    await chrome.storage.local.set({ [DIAGNOSTICS_KEY]: enabled });
+    if (enabled) await initializeSentryUi();
+  }
+  if (!enabled) {
+    await chrome.storage.local.set({ [DIAGNOSTICS_NOTICE_KEY]: true });
+    return;
+  }
+
+  diagnosticsFirstOpenShowing = true;
+  byId('diagnostics-first-open').hidden = false;
+  byId('diagnostics-first-open-done').focus();
+}
+
+async function dismissDiagnosticsFirstOpenNotice() {
+  await chrome.storage.local.set({ [DIAGNOSTICS_NOTICE_KEY]: true });
+  diagnosticsFirstOpenShowing = false;
+  byId('diagnostics-first-open').hidden = true;
+}
+
 async function setDrawerDiagnostics(enabled) {
   if (firefoxDataPermissionSupported) {
     const permission = { data_collection: ['technicalAndInteraction'] };
@@ -3586,6 +3619,22 @@ byId('drawer-diagnostics-toggle').addEventListener('click', async () => {
     status.textContent = error instanceof Error ? error.message : 'Could not update diagnostics settings.';
     status.className = 'drawer-status error';
   } finally { toggle.disabled = false; }
+});
+byId('diagnostics-first-open-done').addEventListener('click', () => {
+  void dismissDiagnosticsFirstOpenNotice().catch(() => {});
+});
+byId('diagnostics-first-open-off').addEventListener('click', async () => {
+  const button = byId('diagnostics-first-open-off');
+  const status = byId('diagnostics-first-open-status');
+  button.disabled = true;
+  status.textContent = '';
+  try {
+    await setDrawerDiagnostics(false);
+    await dismissDiagnosticsFirstOpenNotice();
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : 'Could not turn off diagnostics.';
+    status.className = 'drawer-status error';
+  } finally { button.disabled = false; }
 });
 document.querySelectorAll('[data-address-filter]').forEach((button) => button.addEventListener('click', () => {
   drawerAddressFilter = button.dataset.addressFilter;
@@ -3844,6 +3893,7 @@ async function initializeWalletContent() {
     if (locks.length) await refreshBalances({ showChecking: false });
     else renderHistory();
     await resumeQrCameraAfterPermission();
+    await showDiagnosticsFirstOpenNotice();
   }
 }
 

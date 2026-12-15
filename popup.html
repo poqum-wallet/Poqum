@@ -301,6 +301,21 @@
         </div>
       </section>
     </main>
+    <section id="diagnostics-first-open" class="diagnostics-first-open" role="dialog" aria-modal="true" aria-labelledby="diagnostics-first-open-title" aria-describedby="diagnostics-first-open-copy" hidden>
+      <div class="diagnostics-first-open-backdrop" aria-hidden="true"></div>
+      <div class="diagnostics-first-open-panel">
+        <span class="drawer-sheet-handle" aria-hidden="true"></span>
+        <span class="diagnostics-first-open-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg></span>
+        <h2 id="diagnostics-first-open-title">Diagnostics are on</h2>
+        <p id="diagnostics-first-open-copy">Poqum sends error reports and masked usage data to help us fix bugs. You can turn this off anytime.</p>
+        <p class="diagnostics-first-open-settings">Find it in Settings › Diagnostics · <a class="drawer-privacy-link" href="https://github.com/poqum-wallet/Poqum/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer">Privacy policy</a></p>
+        <p id="diagnostics-first-open-status" class="drawer-status" role="alert" aria-live="polite"></p>
+        <div class="diagnostics-first-open-actions">
+          <button id="diagnostics-first-open-off" class="diagnostics-consent-decline" type="button">Turn off</button>
+          <button id="diagnostics-first-open-done" class="drawer-primary" type="button">Got it</button>
+        </div>
+      </div>
+    </section>
     </section>
 
     <section id="receive-view" class="app-view flow-view receive-view" hidden aria-labelledby="receive-title">
