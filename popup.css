@@ -1331,10 +1331,10 @@ html.fullscreen .security-dialog {
 @media (max-height: 640px) {
   html.fullscreen .transaction-dialog {
     top: 0;
-    left: 0;
-    width: 100vw;
+    left: 50%;
+    width: min(380px, 100vw);
     height: 100dvh;
-    transform: none;
+    transform: translateX(-50%);
     border-radius: 0;
   }
   html.fullscreen .security-dialog {
