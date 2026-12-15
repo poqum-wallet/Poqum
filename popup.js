@@ -3632,6 +3632,11 @@ byId('drawer-options-done').addEventListener('click', async () => {
   const level = Number(selected?.dataset.level);
   if (!SUPPORTED_LEVELS.includes(level)) return;
   try {
+    if (level === Number(selected.dataset.saved)) {
+      await loadDrawerLevel();
+      closeDrawerOptionsSheet();
+      return;
+    }
     await chrome.storage.local.set({ [LEVEL_KEY]: level });
     defaultLevel = level;
     await loadDrawerLevel();
