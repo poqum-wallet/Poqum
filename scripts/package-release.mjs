@@ -14,6 +14,17 @@ if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
   throw new Error(`Invalid release version: ${version}`);
 }
 
+await build({
+  absWorkingDir: extensionDir,
+  entryPoints: ['src/sentry-ui-entry.js'],
+  outfile: path.join(extensionDir, 'sentry-ui.js'),
+  bundle: true,
+  format: 'esm',
+  platform: 'browser',
+  target: ['chrome122', 'firefox150'],
+  minify: true,
+});
+
 const chromeDir = path.join(stagingDir, 'chrome');
 const firefoxDir = path.join(stagingDir, 'firefox');
 const sourceDir = path.join(stagingDir, 'source');
@@ -49,7 +60,7 @@ firefoxManifest.browser_specific_settings = {
   gecko: {
     id: 'id@poqum-wallet.github.io',
     strict_min_version: '150.0',
-    data_collection_permissions: { required: ['financialAndPaymentInfo'] },
+    data_collection_permissions: { required: ['none'], optional: ['technicalAndInteraction'] },
   },
 };
 await writeFile(firefoxManifestPath, `${JSON.stringify(firefoxManifest, null, 2)}\n`);
