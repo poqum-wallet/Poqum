@@ -1298,3 +1298,51 @@ html.sidepanel .settings-drawer-panel {
   transition: none;
 }
 html.sidepanel .settings-drawer.is-open .settings-drawer-panel { transform: translateX(0); }
+
+/* In fullscreen, menus and modal sheets stay inside the centered wallet card. */
+html.fullscreen body { position: relative; }
+html.fullscreen .settings-drawer { position: absolute; inset: 0; }
+html.fullscreen .settings-drawer-panel,
+html.fullscreen .settings-drawer.is-open .settings-drawer-panel {
+  left: 0;
+  right: 0;
+  width: 100%;
+  transform: translateX(100%);
+}
+html.fullscreen .settings-drawer.is-open .settings-drawer-panel { transform: translateX(0); }
+html.fullscreen .network-sheet-panel { width: 100%; }
+html.fullscreen .transaction-dialog {
+  top: 50%;
+  right: auto;
+  bottom: auto;
+  left: 50%;
+  width: min(380px, 100vw);
+  height: min(850px, calc(100dvh - 64px));
+  transform: translate(-50%, -50%);
+  border-radius: 20px;
+}
+html.fullscreen .security-dialog {
+  top: 50%;
+  right: auto;
+  bottom: auto;
+  left: 50%;
+  max-height: calc(100dvh - 64px);
+  transform: translate(-50%, -50%);
+}
+@media (max-height: 640px) {
+  html.fullscreen .transaction-dialog {
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100dvh;
+    transform: none;
+    border-radius: 0;
+  }
+  html.fullscreen .security-dialog {
+    top: auto;
+    bottom: 0;
+    left: 50%;
+    max-height: 100dvh;
+    transform: translateX(-50%);
+  }
+}
