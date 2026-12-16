@@ -102,7 +102,7 @@ html.sidepanel .security-dialog { left: 0; width: min(380px, 100vw); transform: 
 .security-success h1 { margin: 0; color: #f4f3ff; font-size: 22px; line-height: 1.25; letter-spacing: -.025em; }
 .security-success p { max-width: 270px; margin: 0; color: #8d8fa8; font-size: 13px; line-height: 1.45; }
 .app-view { width: 100%; height: 100%; min-height: 0; }
-.home-view { display: flex; flex-direction: column; }
+.home-view { position: relative; display: flex; flex-direction: column; }
 
 .topbar { position: relative; z-index: 5; height: 64px; flex-shrink: 0; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; background: #0b0a14; }
 .topbar-actions { display: flex; align-items: center; gap: 8px; }
@@ -321,6 +321,23 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 .home-view .history-check-wrap { padding: 2px; border-radius: 16px; }
 .home-view .history-check-wrap .history-item { min-height: 50px; padding: 0 10px; border-radius: 14px; }
 .home-view .history-icon { width: 34px; height: 34px; border-radius: 10px; }
+.diagnostics-first-open{position:absolute;inset:0;z-index:40;display:flex;align-items:flex-end;justify-content:center}
+.diagnostics-first-open[hidden]{display:none!important}
+.diagnostics-first-open-backdrop{position:absolute;inset:0;background:#05040ab8;animation:diagnostics-first-open-fade .2s ease-out both}
+.diagnostics-first-open-panel{position:relative;width:100%;padding:10px 20px 22px;border-top:1px solid #26243a;border-radius:26px 26px 0 0;background:#14131f;box-shadow:0 -18px 45px #0009;animation:diagnostics-first-open-slide-up .26s cubic-bezier(.2,.8,.2,1) both}
+@keyframes diagnostics-first-open-fade{from{opacity:0}to{opacity:1}}
+@keyframes diagnostics-first-open-slide-up{from{opacity:.7;transform:translateY(28px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.diagnostics-first-open-backdrop,.diagnostics-first-open-panel{animation:none}}
+.diagnostics-first-open-panel>.drawer-sheet-handle{margin:0 auto 16px}
+.diagnostics-first-open-icon{width:44px;height:44px;display:grid;place-items:center;border:1px solid #6f78ff59;border-radius:14px;color:#b9a6ff;background:#6f78ff24}
+.diagnostics-first-open-icon svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.diagnostics-first-open-panel h2{margin:12px 0 0;color:#f1efe9;font-size:21px;line-height:26px}
+.diagnostics-first-open-panel>p:not(.drawer-status){margin:8px 0 0;color:#a9a7bd;font-size:14px;line-height:20px}
+.diagnostics-first-open-panel>.diagnostics-first-open-settings{margin-top:6px!important;color:#8a8ca6!important;font-size:13px!important}
+.diagnostics-first-open-panel #diagnostics-first-open-status:empty{display:none}
+.diagnostics-first-open-actions{margin-top:18px;display:flex;gap:10px}
+.diagnostics-first-open-actions button{width:50%;height:50px;min-height:50px;margin:0;font-size:15px}
+.diagnostics-consent-decline{padding:0 12px;border:1px solid #34305a;border-radius:14px;color:#f1efe9;background:#14132a;box-shadow:none;font-weight:600}
 .home-view .history-icon svg { width: 16px; height: 16px; }
 .home-view .history-content { gap: 0; }
 .home-view .history-content strong { font-size: 14px; line-height: 17px; }
