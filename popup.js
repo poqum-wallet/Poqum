@@ -3572,6 +3572,8 @@ async function showDiagnosticsFirstOpenNotice() {
     return;
   }
 
+  await new Promise((resolve) => window.setTimeout(resolve, 650));
+  if (byId('home-view').hidden) return;
   diagnosticsFirstOpenShowing = true;
   byId('diagnostics-first-open').hidden = false;
   byId('diagnostics-first-open-done').focus();
@@ -3889,10 +3891,8 @@ async function initializeWalletContent() {
     await openDappPaymentReview();
   } else {
     showView('home');
-    window.setTimeout(() => {
-      void showDiagnosticsFirstOpenNotice().catch(() => {});
-    }, 650);
     showPersistentFingerprintSetup();
+    await showDiagnosticsFirstOpenNotice().catch(() => {});
     if (locks.length) await refreshBalances({ showChecking: false });
     else renderHistory();
     await resumeQrCameraAfterPermission();
