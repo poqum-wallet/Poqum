@@ -561,7 +561,9 @@ async function resumeQrCameraAfterPermission() {
     const key = 'pq-wallet-camera-permission-ready';
     const { [key]: cameraPermissionReady } = await chrome.storage.local.get(key);
     if (!cameraPermissionReady) return;
+    if (diagnosticsFirstOpenShowing) await diagnosticsFirstOpenDismissal;
     await chrome.storage.local.remove([key, 'pq-wallet-camera-permission-pending']);
+    if (diagnosticsFirstOpenShowing) await diagnosticsFirstOpenDismissal;
     if (byId('send-view').hidden || sendStage !== 'recipient') openSend();
     recipientMode = 'permission';
     setStage('recipient');
@@ -3552,6 +3554,8 @@ async function loadDrawerDiagnostics() {
 }
 
 let diagnosticsFirstOpenShowing = false;
+let diagnosticsFirstOpenDismissal = Promise.resolve();
+let resolveDiagnosticsFirstOpenDismissal = null;
 async function showDiagnosticsFirstOpenNotice() {
   if (diagnosticsFirstOpenShowing || popupQuery.has('fingerprint-flow') || dappPaymentRequestId) return;
   const stored = await chrome.storage.local.get([DIAGNOSTICS_KEY, DIAGNOSTICS_NOTICE_KEY]);
@@ -3574,6 +3578,7 @@ async function showDiagnosticsFirstOpenNotice() {
 
   await new Promise((resolve) => window.setTimeout(resolve, 650));
   if (byId('home-view').hidden) return;
+  diagnosticsFirstOpenDismissal = new Promise((resolve) => { resolveDiagnosticsFirstOpenDismissal = resolve; });
   diagnosticsFirstOpenShowing = true;
   byId('diagnostics-first-open').hidden = false;
   byId('diagnostics-first-open-done').focus();
@@ -3583,6 +3588,9 @@ async function dismissDiagnosticsFirstOpenNotice() {
   await chrome.storage.local.set({ [DIAGNOSTICS_NOTICE_KEY]: true });
   diagnosticsFirstOpenShowing = false;
   byId('diagnostics-first-open').hidden = true;
+  resolveDiagnosticsFirstOpenDismissal?.();
+  resolveDiagnosticsFirstOpenDismissal = null;
+  diagnosticsFirstOpenDismissal = Promise.resolve();
 }
 
 async function setDrawerDiagnostics(enabled) {
