@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Effective date: December 15, 2026**
+**Effective date: December 17, 2026**
 
 Poqum Wallet is a browser extension for creating and managing Bitcoin vaults. It
 does not require an account with Poqum, and the project does not operate a
@@ -80,9 +80,14 @@ sensitive wallet information in an issue.
 
 ## Optional diagnostics
 
-Diagnostics are enabled by default and can be turned off in Settings. The
-extension sends error reports and masked session replays from its own interface
-to Sentry, our diagnostics provider. Replay masks visible text and form input,
+In Chrome, diagnostics are enabled by default when you first open the wallet's
+main page. A one-time notice explains this and lets you turn diagnostics off;
+you can also change the setting anytime in Settings. In Firefox, diagnostics
+start off unless the optional technical and interaction data permission has
+already been granted. You can enable them in Settings and grant that permission
+there. The extension sends error reports and masked session replays from its
+own interface to Sentry, our diagnostics provider. Replay masks visible text
+and form input,
 blocks recovery words and wallet-address elements, and excludes network request
 recordings. Error reports exclude fetch and XHR breadcrumbs, user information,
 cookies, and request headers. Sentry receives the network connection's source
