@@ -1807,7 +1807,7 @@ function showReceive(lock) {
   clearTimeout(receiveCopyResetTimer);
   renderReceiveCopyButton();
   const qrCanvas = byId('receive-qr');
-  QRCode.toCanvas(qrCanvas, lock.address, {
+  globalThis.QRCode.toCanvas(qrCanvas, lock.address, {
     width: 148, margin: 1, errorCorrectionLevel: 'H',
     color: { dark: '#0b0b14', light: '#ffffff' },
   }).then(() => {

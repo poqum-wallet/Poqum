@@ -25,6 +25,16 @@ await build({
   minify: true,
 });
 
+await build({
+  absWorkingDir: extensionDir,
+  entryPoints: ['src/qrcode-entry.js'],
+  outfile: path.join(extensionDir, 'qrcode.bundle.js'),
+  bundle: true,
+  format: 'iife',
+  platform: 'browser',
+  target: ['chrome122', 'firefox150'],
+});
+
 const chromeDir = path.join(stagingDir, 'chrome');
 const firefoxDir = path.join(stagingDir, 'firefox');
 const sourceDir = path.join(stagingDir, 'source');
