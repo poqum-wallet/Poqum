@@ -472,6 +472,7 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 .secondary-button:hover { background: #292844; }
 .send-heading { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .send-heading h1 { margin: 0; color: #f4f4fb; font-size: 17px; font-weight: 600; }
+#send-view:is([data-stage="search"], [data-stage="submitting"], [data-stage="broadcast"]) .send-heading { align-items: flex-start; }
 .send-vault-icon svg, .paste-button svg, .send-info svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .send-network-pill { width: max-content; min-height: 36px; margin: 0 0 0 auto; padding: 0 11px; display: flex; align-items: center; gap: 8px; border: 1px solid #23233a; border-radius: 12px; color: #c9cae0; background: #14141f; font-size: 12px; }
 .send-network-pill .network-dot { position: static; box-shadow: 0 0 8px #fbbf2499; }
