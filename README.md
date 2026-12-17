@@ -68,7 +68,7 @@ npm test
 ### Reproduce the Firefox release package
 
 The source archive includes the compiled WebAssembly engine used by the
-release build. With Node.js 26.13.0 and npm installed, run:
+release build. With Node.js 26.13.0, npm, and the `zip` command-line utility installed, run:
 
 ```sh
 npm ci
