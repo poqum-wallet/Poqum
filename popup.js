@@ -1000,6 +1000,13 @@ function historyDirection(tx) {
   const netSats = Number(tx?.netSats || 0);
   return netSats < 0 ? 'sent' : netSats > 0 ? 'received' : null;
 }
+function compareHistoryActivity(a, b) {
+  const timeDifference = transactionSortTime(b) - transactionSortTime(a);
+  if (timeDifference !== 0) return timeDifference;
+  if (a.txid !== b.txid) return 0;
+  const directionOrder = { received: 0, sent: 1 };
+  return (directionOrder[historyDirection(a)] ?? 2) - (directionOrder[historyDirection(b)] ?? 2);
+}
 function availableReceiveLock(locks) {
   return locks.find((lock) => !lock.spentBy && !lock.lock?.spent_by && !lock.spendCommitment
     && Number(lock.balance?.confirmed || 0) + Number(lock.balance?.unconfirmed || 0) === 0);
@@ -1077,7 +1084,7 @@ function renderHistory() {
   const list = byId('history-list');
   list.replaceChildren();
   const pendingBalance = currentLocks.reduce((sum, lock) => sum + Number(lock.balance?.unconfirmed || 0), 0);
-  const visibleActivity = activity.filter((tx) => historyDirection(tx));
+  const visibleActivity = activity.filter((tx) => historyDirection(tx)).sort(compareHistoryActivity);
   const hasPendingActivity = visibleActivity.some((tx) => !tx.confirmed);
   byId('history-empty').hidden = visibleActivity.length > 0 || pendingBalance !== 0;
   byId('history-empty-copy').textContent = activeNetworkId === 'testnet4'
@@ -1467,7 +1474,9 @@ async function loadLocks({ isCurrent = () => true } = {}) {
   networkSnapshots = stored[SNAPSHOT_KEY] && typeof stored[SNAPSHOT_KEY] === 'object' && !Array.isArray(stored[SNAPSHOT_KEY]) ? stored[SNAPSHOT_KEY] : {};
   const savedHistory = stored[HISTORY_KEY] && typeof stored[HISTORY_KEY] === 'object' ? stored[HISTORY_KEY] : {};
   const cachedHistory = networkSnapshots[activeNetworkId]?.history;
-  activity = (Array.isArray(cachedHistory) ? cachedHistory : Array.isArray(savedHistory[activeNetworkId]) ? savedHistory[activeNetworkId] : []).slice(0, 10);
+  activity = (Array.isArray(cachedHistory) ? cachedHistory : Array.isArray(savedHistory[activeNetworkId]) ? savedHistory[activeNetworkId] : [])
+    .sort(compareHistoryActivity)
+    .slice(0, 10);
   renderVaults();
   return allLocks;
 }
@@ -1689,7 +1698,7 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
       for (const tx of mergedHistory.values()) delete tx.confirmationNeedsRecheck;
       activity = [...mergedHistory.values()]
-        .sort((a, b) => transactionSortTime(b) - transactionSortTime(a))
+        .sort(compareHistoryActivity)
         .slice(0, 10);
       savedHistory[historyNetworkId] = activity;
       await chrome.storage.local.set({ [HISTORY_KEY]: savedHistory });
