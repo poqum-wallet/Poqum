@@ -2093,6 +2093,10 @@ function getMaximumSpend() {
   return Math.max(singleMaximum, multiMaximum, 0);
 }
 
+function refreshMaxSpendAmount() {
+  if (currentSpend?.maxSpend) byId('send-amount').value = formatSendAmount(getMaximumSpend());
+}
+
 function renderAmountStep() {
   const amountValue = parseSendAmount(byId('send-amount').value);
   const plan = chooseSpendPlan(amountValue, currentSpend?.preferredLockId, currentSpend?.maxSpend === true);
@@ -2474,14 +2478,15 @@ byId('fee-picker').addEventListener('keydown', (event) => {
 document.querySelectorAll('[data-fee-speed]').forEach((button) => button.addEventListener('click', () => {
   sendFeeChoice = button.dataset.feeSpeed;
   sendFeeRate = sendFeeRates[sendFeeChoice];
+  refreshMaxSpendAmount();
   sendFeeEstimateSats = estimateSpendFee(chooseSpendPlan(parseSendAmount(byId('send-amount').value), currentSpend?.preferredLockId, currentSpend?.maxSpend === true).locks, currentSpend?.maxSpend ? 1 : 2);
-  if (currentSpend?.maxSpend) byId('send-amount').value = formatSendAmount(getMaximumSpend());
   sendFeeEstimateReady = true;
   renderAmountStep();
 }));
 byId('toggle-custom-fee').addEventListener('click', () => {
   sendFeeChoice = sendFeeChoice === 'custom' ? 'normal' : 'custom';
   sendFeeRate = sendFeeChoice === 'custom' ? customSendFeeRate : sendFeeRates.normal;
+  refreshMaxSpendAmount();
   sendFeeEstimateSats = estimateSpendFee(chooseSpendPlan(parseSendAmount(byId('send-amount').value), currentSpend?.preferredLockId, currentSpend?.maxSpend === true).locks, currentSpend?.maxSpend ? 1 : 2);
   renderAmountStep();
 });
@@ -2489,6 +2494,7 @@ for (const [id, delta] of [['custom-fee-decrease', -0.1], ['custom-fee-increase'
   byId(id).addEventListener('click', () => {
     customSendFeeRate = Math.max(1, Math.round((customSendFeeRate + delta) * 10) / 10);
     sendFeeRate = customSendFeeRate;
+    refreshMaxSpendAmount();
     sendFeeEstimateSats = estimateSpendFee(chooseSpendPlan(parseSendAmount(byId('send-amount').value), currentSpend?.preferredLockId, currentSpend?.maxSpend === true).locks, currentSpend?.maxSpend ? 1 : 2);
     renderAmountStep();
   });
