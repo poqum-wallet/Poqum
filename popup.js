@@ -2025,13 +2025,14 @@ function findSignedSpendRecovery() {
   };
 }
 
-function chooseSpendPlan(amountSats = null, preferredLockId = null, allowNoChange = false) {
+function chooseSpendPlan(amountSats = null, preferredLockId = null, allowNoChange = false, feeRate = sendFeeRate) {
   const funded = getFundedSpendLocks(preferredLockId);
   if (!funded.length) return { locks: [], total: 0, fee: 0, canCover: false };
   if (amountSats === null) {
-    const lock = funded.find((candidate) => spendableValueSats(candidate) >= estimateSpendFee([candidate]) + 547) || funded[0];
+    const outputCount = allowNoChange ? 1 : 2;
+    const lock = funded.find((candidate) => spendableValueSats(candidate) >= estimateSpendFeeAtRate([candidate], outputCount, feeRate) + 547) || funded[0];
     const total = spendableValueSats(lock);
-    const fee = estimateSpendFee([lock]);
+    const fee = estimateSpendFeeAtRate([lock], outputCount, feeRate);
     return { locks: [lock], total, fee, canCover: total >= fee + 547 };
   }
   const outputCount = allowNoChange ? 1 : 2;
@@ -2039,7 +2040,7 @@ function chooseSpendPlan(amountSats = null, preferredLockId = null, allowNoChang
   for (const lock of funded) {
     const locks = [lock];
     const total = spendableValueSats(lock);
-    const fee = estimateSpendFee(locks, outputCount);
+    const fee = estimateSpendFeeAtRate(locks, outputCount, feeRate);
     if (total >= amountSats + fee + minChange) return { locks, total, fee, canCover: true };
   }
   const compatible = funded.filter(supportsMultiVaultSpend);
@@ -2050,11 +2051,11 @@ function chooseSpendPlan(amountSats = null, preferredLockId = null, allowNoChang
     for (const lock of compatible) {
       locks.push(lock);
       total += spendableValueSats(lock);
-      fee = estimateSpendFee(locks, outputCount);
+      fee = estimateSpendFeeAtRate(locks, outputCount, feeRate);
       if (total >= amountSats + fee + minChange) return { locks, total, fee, canCover: true };
     }
     const allConfirmed = funded.reduce((sum, lock) => sum + spendableValueSats(lock), 0);
-    const legacyFee = estimateSpendFee(funded, outputCount);
+    const legacyFee = estimateSpendFeeAtRate(funded, outputCount, feeRate);
     return {
       locks,
       total,
@@ -2065,11 +2066,11 @@ function chooseSpendPlan(amountSats = null, preferredLockId = null, allowNoChang
   }
   const lock = funded[0];
   const total = spendableValueSats(lock);
-  const fee = estimateSpendFee([lock], outputCount);
+  const fee = estimateSpendFeeAtRate([lock], outputCount, feeRate);
   const allConfirmed = funded.reduce((sum, candidate) => sum + spendableValueSats(candidate), 0);
   return {
     locks: [lock], total, fee, canCover: false,
-    legacyOnly: allConfirmed >= amountSats + estimateSpendFee(funded, outputCount) + minChange,
+    legacyOnly: allConfirmed >= amountSats + estimateSpendFeeAtRate(funded, outputCount, feeRate) + minChange,
   };
 }
 
@@ -2187,12 +2188,13 @@ async function loadSendFeeEstimate(spend = currentSpend) {
 function renderFeePicker() {
   if (!sendFeeRates) return;
   const maxSpend = currentSpend?.maxSpend === true;
-  const locks = chooseSpendPlan(parseSendAmount(byId('send-amount').value), currentSpend?.preferredLockId, maxSpend).locks;
+  const amount = parseSendAmount(byId('send-amount').value);
   const outputCount = maxSpend ? 1 : 2;
   const labels = { slow: 'Slow', normal: 'Normal', fast: 'Fast', custom: 'Custom' };
   const eta = { slow: '~1 hour', normal: '~30 min', fast: '~10 min' };
   for (const tier of ['slow', 'normal', 'fast']) {
     const rate = sendFeeRates[tier];
+    const locks = chooseSpendPlan(amount, currentSpend?.preferredLockId, maxSpend, rate).locks;
     byId(`fee-${tier}-eta`).textContent = eta[tier];
     byId(`fee-${tier}-value`).textContent = `${estimateSpendFeeAtRate(locks, outputCount, rate).toLocaleString()} sats`;
     document.querySelector(`[data-fee-speed="${tier}"]`).setAttribute('aria-pressed', String(sendFeeChoice === tier));
