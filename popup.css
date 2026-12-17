@@ -278,7 +278,7 @@ html.sidepanel .transaction-dialog { right: auto; left: 0; width: min(380px, 100
 .transaction-detail-explorer { height: 48px; margin-top: 8px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid #34305a; border-radius: 14px; color: #cfc8ff; background: #1f1c36; font-size: 15px; font-weight: 600; text-decoration: none; }
 .transaction-detail-explorer:hover { background: #282443; }
 
-/* Home refresh design: fixed balance card with an independently scrolling history sheet. */
+/* The history sheet scrolls over the sticky balance card. */
 html:has(.home-view:not([hidden])) { overflow: hidden; }
 html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { background: #0a0912; }
 .home-view { min-height: 0; background: #0a0912; }
@@ -286,8 +286,9 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 .home-view .brand-icon { width: 34px; height: 34px; }
 .home-view .topbar-actions { gap: 8px; }
 .home-view .topbar-icon-button, .home-view .settings-button { width: 38px; height: 38px; border: 1px solid #26243a; border-radius: 12px; color: #c9c7e3; background: #141320; }
-.home-view main { position: relative; flex: 1 1 auto; min-height: 0; padding: 0 16px; overflow: hidden; background: #0a0912; }
-.home-view .balance-card { position: relative; top: auto; height: 176px; min-height: 176px; flex: 0 0 auto; padding: 14px; gap: 0; overflow: hidden; border: 1px solid rgba(141,107,255,.25); border-radius: 20px; color: #f1efe9; background: linear-gradient(170deg,#1f1d44,#12111f 70%); transform: none; will-change: auto; }
+.home-view main { position: relative; flex: 1 1 auto; min-height: 0; padding: 0 16px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; background: #0a0912; }
+.home-view main::-webkit-scrollbar { display: none; }
+.home-view .balance-card { position: sticky; top: 0; z-index: 1; height: 176px; min-height: 176px; flex: 0 0 auto; padding: 14px; gap: 0; overflow: hidden; border: 1px solid rgba(141,107,255,.25); border-radius: 20px; color: #f1efe9; background: linear-gradient(170deg,#1f1d44,#12111f 70%); transform: none; will-change: auto; }
 #home-view[data-refresh-error="true"] .balance-card::before { content: ""; position: absolute; z-index: 2; top: 0; right: 0; left: 0; height: 2px; border-radius: 2px; background: linear-gradient(90deg,transparent,#f4768a,transparent); opacity: .75; pointer-events: none; }
 #home-view[data-refresh-error="true"] #total-balance { opacity: .55; }
 .home-view .balance-card:has(.balance-progress:not([hidden])) { height: auto; }
@@ -317,11 +318,10 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 #home-view[data-refresh-state="refreshed"] .history-section,
 #home-view[data-refresh-state="failed"] .history-section { transform: translateY(40px); }
 @keyframes home-refresh-blink { 0%,86%,100% { transform: scaleY(1); } 92% { transform: scaleY(.1); } }
-.home-view .history-section { min-height: 0; flex: 1 1 auto; margin: 14px -16px 0; padding: 6px 16px 16px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; border-top: 1px solid #1d1b30; border-radius: 24px 24px 0 0; background: #0c0b15; box-shadow: 0 -12px 28px rgba(0,0,0,.5); transition: transform .45s cubic-bezier(.34,1.56,.64,1); }
-.home-view .history-section::-webkit-scrollbar { display: none; }
+.home-view .history-section { min-height: 0; flex: 0 0 auto; margin: 14px -16px 0; padding: 6px 16px 16px; overflow: visible; border-top: 1px solid #1d1b30; border-radius: 24px 24px 0 0; background: #0c0b15; box-shadow: 0 -12px 28px rgba(0,0,0,.5); transition: transform .45s cubic-bezier(.34,1.56,.64,1); }
 .home-view .history-sheet-handle { width: 100%; height: 22px; flex: 0 0 22px; margin: 0 auto 6px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 0; background: transparent; cursor: pointer; }
 .home-view .history-sheet-handle span { width: 36px; height: 4px; display: block; border-radius: 2px; background: #34305a; }
-.home-view .section-title { position: static; margin: 0; padding: 0 2px 6px; background: transparent; }
+.home-view .section-title { position: sticky; top: 0; z-index: 3; margin: 0; padding: 0 2px 6px; background: #0c0b15; }
 .home-view .section-title h2 { color: #f1efe9; font-size: 16px; font-weight: 600; letter-spacing: -.02em; }
 .home-view .history-list { padding: 0 0 16px; gap: 8px; }
 .home-view .history-group-label { margin: 10px 0 6px 2px; color: #8a8ca6; font: 500 11px/16px "JetBrains Mono", ui-monospace, monospace; letter-spacing: .14em; }

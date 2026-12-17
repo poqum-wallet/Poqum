@@ -4,6 +4,7 @@ import { isSupportedDappUrl } from './src/dapp-origin.js';
 import { maximumRecipientSats } from './src/send-amount.js';
 import { formatHiddenHistoryAmount, formatSignedHistoryAmount } from './src/history-amount.js';
 import { enableBiometricUnlock, getBiometricPassphrase, hasBiometricUnlock } from './src/biometric-unlock.js';
+import { isMainScrollAtTop, shouldPullToRefreshWithTouch, shouldPullToRefreshWithWheel } from './src/home-history-scroll.js';
 
 const popupQuery = new URLSearchParams(location.search);
 const fingerprintFlow = popupQuery.get('fingerprint-flow');
@@ -2602,6 +2603,7 @@ byId('home-refresh-button').addEventListener('click', () => {
   void refreshBalances();
 });
 const homeHistorySection = document.querySelector('.home-view .history-section');
+const homeMain = byId('home');
 const HISTORY_REFRESH_THRESHOLD = 72;
 const HISTORY_WHEEL_REFRESH_THRESHOLD = 72;
 let historyPullStartY = 0;
@@ -2613,18 +2615,18 @@ homeHistorySection.addEventListener('touchstart', (event) => {
     historyPullStartY = event.touches[0]?.clientY ?? Number.NaN;
     historyPullDistance = 0;
     historyPullActive = home.dataset.refreshIndicatorSuppressed === 'true'
-      && homeHistorySection.scrollTop <= 0 && Number.isFinite(historyPullStartY);
+      && isMainScrollAtTop(homeMain.scrollTop) && Number.isFinite(historyPullStartY);
     return;
   }
-  if (homeHistorySection.scrollTop > 0) return;
+  if (!isMainScrollAtTop(homeMain.scrollTop)) return;
   historyPullStartY = event.touches[0]?.clientY ?? Number.NaN;
   historyPullDistance = 0;
   historyPullActive = Number.isFinite(historyPullStartY);
 }, { passive: true });
 homeHistorySection.addEventListener('touchmove', (event) => {
-  if (!historyPullActive || homeHistorySection.scrollTop > 0) return;
+  if (!historyPullActive) return;
   const delta = (event.touches[0]?.clientY ?? historyPullStartY) - historyPullStartY;
-  if (delta <= 0) return;
+  if (!shouldPullToRefreshWithTouch(homeMain.scrollTop, delta)) return;
   const home = byId('home-view');
   if (home.dataset.refreshState === 'refreshing') {
     if (home.dataset.refreshIndicatorSuppressed === 'true') setRefreshIndicator('refreshing');
@@ -2671,12 +2673,13 @@ homeHistorySection.addEventListener('touchcancel', finishHistoryPull, { passive:
 homeHistorySection.addEventListener('wheel', (event) => {
   const home = byId('home-view');
   if (home.dataset.refreshState === 'refreshing') {
-    if (home.dataset.refreshIndicatorSuppressed === 'true' && event.deltaY < 0 && homeHistorySection.scrollTop <= 0) {
+    if (home.dataset.refreshIndicatorSuppressed === 'true'
+      && shouldPullToRefreshWithWheel(homeMain.scrollTop, event.deltaY)) {
       setRefreshIndicator('refreshing');
     }
     return;
   }
-  if (event.deltaY >= 0 || homeHistorySection.scrollTop > 0) {
+  if (!shouldPullToRefreshWithWheel(homeMain.scrollTop, event.deltaY)) {
     if (historyWheelTimer) {
       window.clearTimeout(historyWheelTimer);
       historyWheelTimer = 0;
@@ -2698,7 +2701,7 @@ homeHistorySection.addEventListener('wheel', (event) => {
   const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE
     ? Math.abs(event.deltaY) * 16
     : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-      ? Math.abs(event.deltaY) * homeHistorySection.clientHeight
+      ? Math.abs(event.deltaY) * homeMain.clientHeight
       : Math.abs(event.deltaY);
   historyWheelDistance += delta;
   byId('home-refresh-retry').hidden = true;
@@ -2716,7 +2719,7 @@ homeHistorySection.addEventListener('wheel', (event) => {
     if (gestureGeneration !== historyWheelGeneration) return;
     historyWheelTimer = 0;
     const shouldRefresh = historyWheelDistance >= HISTORY_WHEEL_REFRESH_THRESHOLD
-      && home.dataset.refreshState !== 'refreshing' && homeHistorySection.scrollTop <= 0;
+      && home.dataset.refreshState !== 'refreshing' && isMainScrollAtTop(homeMain.scrollTop);
     historyWheelDistance = 0;
     homeHistorySection.style.transition = '';
     homeHistorySection.style.transform = '';
