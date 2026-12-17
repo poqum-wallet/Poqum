@@ -437,14 +437,13 @@
             <button type="button" data-amount="1000">1k</button><button type="button" data-amount="5000">5k</button><button type="button" data-amount="10000">10k</button><button type="button" data-amount="max">Max</button>
           </div>
           <div id="amount-available-row" class="amount-available-row" hidden><span>Available <strong id="amount-available-sats">—</strong> sats</span><button id="amount-available-max" type="button">Max</button></div>
-          <button id="open-fee-picker" class="amount-fee-row" type="button" aria-haspopup="dialog" aria-expanded="false"><span><strong>Network fee</strong><small id="send-fee-tier-label">Checking…</small></span><span class="fee-estimate-value"><strong id="send-fee-preview">Checking…</strong><span aria-hidden="true">›</span></span></button>
-          <button id="retry-fee" class="fee-retry" type="button" hidden>Retry fee estimate</button>
+          <div id="amount-fee-row" class="amount-fee-row"><span class="amount-fee-label"><strong>Network fee</strong><small id="send-fee-tier-label">Normal</small></span><span class="amount-fee-actions"><button id="retry-fee" class="fee-retry" type="button" aria-label="Retry fee estimate" hidden>Retry</button><button id="open-fee-picker" class="fee-estimate-value" type="button" aria-label="Choose network fee" aria-haspopup="dialog" aria-expanded="false"><strong id="send-fee-preview">Checking…</strong><span aria-hidden="true">›</span></button></span></div>
           <p id="amount-validation" class="amount-validation" aria-live="polite"></p>
         </div>
       </section>
       <div id="fee-picker" class="fee-picker" hidden>
         <button id="fee-picker-backdrop" class="fee-picker-backdrop" type="button" aria-label="Close fee options"></button>
-        <section class="fee-picker-sheet" role="dialog" aria-modal="true" aria-labelledby="fee-picker-title">
+        <section class="fee-picker-sheet" role="dialog" aria-modal="true" aria-labelledby="fee-picker-title" tabindex="-1">
           <div class="fee-picker-handle" aria-hidden="true"></div>
           <div class="fee-picker-heading"><strong id="fee-picker-title">Network fee</strong><span id="fee-picker-current">Current estimates</span></div>
           <div class="fee-picker-options" role="group" aria-label="Fee speed">

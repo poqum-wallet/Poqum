@@ -1868,6 +1868,7 @@ function setStage(stage) {
   const sendView = byId('send-view');
   const previousStep = Number(sendView.dataset.step || 0);
   const shouldAnimateStep = !sendView.hidden && previousStep > 0;
+  if (stage !== sendStage && !byId('fee-picker').hidden) closeFeePicker(false);
   if (stage !== 'recipient' && recipientMode === 'scanning') {
     stopQrCamera();
     recipientMode = 'entry';
@@ -2134,7 +2135,8 @@ function renderAmountStep() {
   }
   sendFeeEstimateSats = plan.fee || 0;
   byId('send-fee-preview').textContent = sendFeeEstimateReady ? `${sendFeeEstimateSats.toLocaleString()} sats` : 'Checking…';
-  if (sendFeeRates) renderFeePicker();
+  if (sendFeeRates && sendFeeEstimateReady) renderFeePicker();
+  else byId('send-fee-tier-label').textContent = ({ slow: 'Slow', normal: 'Normal', fast: 'Fast', custom: 'Custom' })[sendFeeChoice] || 'Normal';
   document.querySelectorAll('[data-amount]').forEach((button) => {
     const raw = button.dataset.amount;
     const value = raw === 'max' ? maxAmount : Number(raw);
@@ -2424,17 +2426,51 @@ byId('retry-fee').addEventListener('click', () => {
   setSendStatus('');
   void loadSendFeeEstimate();
 });
-byId('open-fee-picker').addEventListener('click', () => {
+function openFeePicker() {
   if (!sendFeeEstimateReady) return;
   renderFeePicker();
   byId('fee-picker').hidden = false;
   byId('open-fee-picker').setAttribute('aria-expanded', 'true');
+  const initialFocus = sendFeeChoice === 'custom'
+    ? byId('toggle-custom-fee')
+    : document.querySelector(`[data-fee-speed="${sendFeeChoice}"]`);
+  (initialFocus || byId('apply-fee-choice')).focus();
+}
+byId('open-fee-picker').addEventListener('click', openFeePicker);
+byId('amount-fee-row').addEventListener('click', (event) => {
+  if (!event.target.closest('button')) openFeePicker();
 });
-function closeFeePicker() {
+function closeFeePicker(restoreFocus = true) {
   byId('fee-picker').hidden = true;
   byId('open-fee-picker').setAttribute('aria-expanded', 'false');
+  if (restoreFocus) byId('open-fee-picker').focus();
 }
-byId('fee-picker-backdrop').addEventListener('click', closeFeePicker);
+byId('fee-picker-backdrop').addEventListener('click', () => closeFeePicker());
+byId('fee-picker').addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeFeePicker();
+    return;
+  }
+  if (event.key !== 'Tab') return;
+  const sheet = byId('fee-picker').querySelector('.fee-picker-sheet');
+  const focusable = [...sheet.querySelectorAll('button:not(:disabled)')]
+    .filter((element) => !element.closest('[hidden]') && element.getClientRects().length > 0);
+  if (!focusable.length) {
+    event.preventDefault();
+    sheet.focus();
+    return;
+  }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && (document.activeElement === first || !sheet.contains(document.activeElement))) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (document.activeElement === last || !sheet.contains(document.activeElement))) {
+    event.preventDefault();
+    first.focus();
+  }
+});
 document.querySelectorAll('[data-fee-speed]').forEach((button) => button.addEventListener('click', () => {
   sendFeeChoice = button.dataset.feeSpeed;
   sendFeeRate = sendFeeRates[sendFeeChoice];
@@ -2457,7 +2493,7 @@ for (const [id, delta] of [['custom-fee-decrease', -0.1], ['custom-fee-increase'
     renderAmountStep();
   });
 }
-byId('apply-fee-choice').addEventListener('click', closeFeePicker);
+byId('apply-fee-choice').addEventListener('click', () => closeFeePicker());
 byId('edit-recipient').addEventListener('click', () => {
   if (!canEditSendRecipient()) return;
   setSendStatus('');
