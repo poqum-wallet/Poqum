@@ -65,6 +65,28 @@ Run all JavaScript tests with Node's test discovery:
 npm test
 ```
 
+### Reproduce the Firefox release package
+
+The source archive includes the compiled WebAssembly engine used by the
+release build. With Node.js 26.13.0 and npm installed, run:
+
+```sh
+npm ci
+npm run build:release
+```
+
+The Firefox package is written to
+`release-artifacts/poqum-wallet-v<version>-firefox.zip`, using the version in
+`manifest.json`. To rebuild the WebAssembly engine from Rust source first,
+install Rust 1.93.0 and its `wasm32-unknown-unknown` target. Then run:
+
+```sh
+rustup toolchain install 1.93.0
+rustup +1.93.0 target add wasm32-unknown-unknown
+npm run build:wasm
+npm run build:release
+```
+
 ## Wallet security and backups
 
 Wallet data is encrypted locally with AES-256-GCM. The encryption key is
