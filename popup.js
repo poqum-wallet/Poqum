@@ -2151,6 +2151,33 @@ function renderAmountStep() {
   setDisabled('preview-spend', !fits);
 }
 
+function renderAmountValidation() {
+  const validation = byId('amount-validation');
+  const raw = byId('send-amount').value.trim();
+  if (!raw) {
+    validation.textContent = '';
+    validation.className = 'field-validation';
+    validation.hidden = true;
+    return;
+  }
+  const amount = parseSendAmount(raw);
+  const plan = chooseSpendPlan(amount, currentSpend?.preferredLockId, currentSpend?.maxSpend === true);
+  const valid = amount !== null && plan.canCover && plan.fee <= 20_000;
+  validation.textContent = amount === null
+    ? balanceInSats ? 'Enter a positive whole number of sats.' : 'Enter a positive BTC amount with up to 8 decimal places.'
+    : valid ? '' : !currentSpend?.sourceCanCover
+      ? plan.legacyOnly
+        ? 'These older vaults can’t be combined in one send. Spend them individually or use new vaults for a combined send.'
+        : 'Not enough confirmed funds across compatible vaults for this amount, fees, and change.'
+      : amount > getMaximumSpend()
+        ? 'Amount exceeds the available spendable balance.'
+      : plan.fee > 20_000
+        ? 'The estimated network fee exceeds the 20,000 sat send limit.'
+        : 'Amount plus the estimated fee must leave enough for a fresh vault.';
+  validation.className = `field-validation${valid ? '' : ' invalid'}`;
+  validation.hidden = valid;
+}
+
 async function loadSendFeeEstimate(spend = currentSpend) {
   if (!spend) return false;
   const requestId = ++sendFeeEstimateRequestId;
@@ -2180,6 +2207,7 @@ async function loadSendFeeEstimate(spend = currentSpend) {
     sendFeeEstimateReady = true;
     setSendStatus('');
     renderAmountStep();
+    renderAmountValidation();
     return true;
   } catch (error) {
     if (requestId !== sendFeeEstimateRequestId || currentSpend !== spend || sendStage !== 'amount') return false;
@@ -2483,6 +2511,7 @@ document.querySelectorAll('[data-fee-speed]').forEach((button) => button.addEven
   sendFeeEstimateSats = estimateSpendFee(chooseSpendPlan(parseSendAmount(byId('send-amount').value), currentSpend?.preferredLockId, currentSpend?.maxSpend === true).locks, currentSpend?.maxSpend ? 1 : 2);
   sendFeeEstimateReady = true;
   renderAmountStep();
+  renderAmountValidation();
 }));
 byId('toggle-custom-fee').addEventListener('click', () => {
   sendFeeChoice = sendFeeChoice === 'custom' ? 'normal' : 'custom';
@@ -2490,6 +2519,7 @@ byId('toggle-custom-fee').addEventListener('click', () => {
   refreshMaxSpendAmount();
   sendFeeEstimateSats = estimateSpendFee(chooseSpendPlan(parseSendAmount(byId('send-amount').value), currentSpend?.preferredLockId, currentSpend?.maxSpend === true).locks, currentSpend?.maxSpend ? 1 : 2);
   renderAmountStep();
+  renderAmountValidation();
 });
 for (const [id, delta] of [['custom-fee-decrease', -0.1], ['custom-fee-increase', 0.1]]) {
   byId(id).addEventListener('click', () => {
@@ -2498,6 +2528,7 @@ for (const [id, delta] of [['custom-fee-decrease', -0.1], ['custom-fee-increase'
     refreshMaxSpendAmount();
     sendFeeEstimateSats = estimateSpendFee(chooseSpendPlan(parseSendAmount(byId('send-amount').value), currentSpend?.preferredLockId, currentSpend?.maxSpend === true).locks, currentSpend?.maxSpend ? 1 : 2);
     renderAmountStep();
+    renderAmountValidation();
   });
 }
 byId('apply-fee-choice').addEventListener('click', () => closeFeePicker());
@@ -2535,32 +2566,8 @@ byId('send-amount').addEventListener('beforeinput', (event) => {
 byId('send-amount').addEventListener('input', (event) => {
   if (!balanceInSats) limitBtcAmountPrecision(byId('send-amount'));
   if (event.isTrusted && currentSpend) currentSpend.maxSpend = false;
-  const validation = byId('amount-validation');
-  const raw = byId('send-amount').value.trim();
-  if (!raw) {
-    validation.textContent = '';
-    validation.className = 'field-validation';
-    validation.hidden = true;
-    renderAmountStep();
-    return;
-  }
-  const amount = parseSendAmount(raw);
   renderAmountStep();
-  const plan = chooseSpendPlan(amount, currentSpend?.preferredLockId, currentSpend?.maxSpend === true);
-  const valid = amount !== null && plan.canCover && plan.fee <= 20_000;
-  validation.textContent = amount === null
-    ? balanceInSats ? 'Enter a positive whole number of sats.' : 'Enter a positive BTC amount with up to 8 decimal places.'
-    : valid ? '' : !currentSpend?.sourceCanCover
-      ? plan.legacyOnly
-        ? 'These older vaults can’t be combined in one send. Spend them individually or use new vaults for a combined send.'
-        : 'Not enough confirmed funds across compatible vaults for this amount, fees, and change.'
-      : amount > getMaximumSpend()
-        ? 'Amount exceeds the available spendable balance.'
-      : plan.fee > 20_000
-        ? 'The estimated network fee exceeds the 20,000 sat send limit.'
-        : 'Amount plus the estimated fee must leave enough for a fresh vault.';
-  validation.className = `field-validation${valid ? '' : ' invalid'}`;
-  validation.hidden = valid;
+  renderAmountValidation();
 });
 byId('amount-info').addEventListener('click', () => {
   const row = byId('amount-info').parentElement;
