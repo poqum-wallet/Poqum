@@ -22,11 +22,14 @@ amount, inputs, and fee before signing or broadcasting.
 PQSB vaults are single-use. A spend can combine multiple confirmed funding
 outputs from separate vaults.
 
-### Testnet4 transaction example
+### On-chain examples
 
-[View this multi-input, multi-output PQSB transaction on Testnet4](https://mempool.space/testnet4/tx/4cbd330ad784f52b7628e47dabed9409d477e6a557c2022aeb9b1da9649a93fb).
-It’s an on-chain example of a post-quantum spend with multiple inputs and
-outputs. Testnet4 coins have no monetary value.
+| Network | Inputs | Outputs | Transaction |
+| --- | ---: | ---: | --- |
+| Mainnet | 2 | 1 | [68486dc474e0f3eb6539d440ad039f999c6dd8cf4face4566f63a92716a302e7](https://mempool.space/tx/68486dc474e0f3eb6539d440ad039f999c6dd8cf4face4566f63a92716a302e7) |
+| Testnet 4 | 6 | 6 | [4cbd330ad784f52b7628e47dabed9409d477e6a557c2022aeb9b1da9649a93fb](https://mempool.space/testnet4/tx/4cbd330ad784f52b7628e47dabed9409d477e6a557c2022aeb9b1da9649a93fb) |
+
+Mainnet transactions use real bitcoin; Testnet 4 coins have no monetary value.
 
 ## Install in Chrome
 
