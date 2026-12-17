@@ -1860,6 +1860,10 @@ function animateSendStep(direction) {
   });
 }
 
+function canEditSendRecipient() {
+  return !dappPaymentRequestId && ['recipient', 'amount', 'review'].includes(sendStage);
+}
+
 function setStage(stage) {
   const sendView = byId('send-view');
   const previousStep = Number(sendView.dataset.step || 0);
@@ -1869,6 +1873,7 @@ function setStage(stage) {
     recipientMode = 'entry';
   }
   sendStage = stage;
+  byId('edit-recipient').disabled = !canEditSendRecipient();
   const steps = { recipient: 1, amount: 2, review: 3, search: 4, submitting: 4, broadcast: 4 };
   const step = steps[stage] || 1;
   byId('send-view').dataset.step = String(step);
@@ -2451,7 +2456,11 @@ for (const [id, delta] of [['custom-fee-decrease', -0.1], ['custom-fee-increase'
   });
 }
 byId('apply-fee-choice').addEventListener('click', closeFeePicker);
-byId('edit-recipient').addEventListener('click', () => { setSendStatus(''); setStage('recipient'); });
+byId('edit-recipient').addEventListener('click', () => {
+  if (!canEditSendRecipient()) return;
+  setSendStatus('');
+  setStage('recipient');
+});
 document.querySelectorAll('[data-amount]').forEach((button) => button.addEventListener('click', () => {
   if (button.dataset.amount === 'max') {
     const max = getMaximumSpend();
