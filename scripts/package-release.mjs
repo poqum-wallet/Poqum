@@ -68,9 +68,9 @@ firefoxManifest.sidebar_action = {
 };
 firefoxManifest.browser_specific_settings = {
   gecko: {
-    id: 'id@poqum-wallet.github.io',
+    id: 'poqum-wallet@nick-1979.github.io',
     strict_min_version: '150.0',
-    data_collection_permissions: { required: ['none'], optional: ['technicalAndInteraction'] },
+    data_collection_permissions: { required: ['financialAndPaymentInfo'], optional: ['technicalAndInteraction'] },
   },
 };
 await writeFile(firefoxManifestPath, `${JSON.stringify(firefoxManifest, null, 2)}\n`);
