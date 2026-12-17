@@ -564,7 +564,7 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 .dapp-payment-context > span { color: #a999ff; font: 700 9px/1.3 'JetBrains Mono', ui-monospace, monospace; letter-spacing: .14em; }
 .dapp-payment-context > strong { color: #f4f4fb; font-size: 13px; }
 .dapp-payment-context > small { color: #a5a4bd; font-size: 11px; line-height: 1.4; }
-.send-view[data-dapp-payment="true"] .recipient-edit-card { pointer-events: none; }
+.send-view[data-dapp-payment="true"] .send-recipient-step-edit { pointer-events: none; }
 .send-view[data-dapp-payment="true"] .amount-chips { display: none; }
 .send-view[data-dapp-payment="true"] #reject-dapp-payment:not([hidden]) { display: flex; order: 1; }
 .send-view[data-dapp-payment="true"] #sign-spend { order: 2; }
@@ -578,8 +578,13 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 #send-view[data-step="3"] .send-step-bars i:nth-child(-n+3),
 #send-view[data-step="4"] .send-step-bars i { background: #7c78ff; }
 .send-step-labels { display: flex; justify-content: space-between; gap: 4px; color: #777991; font-size: 10px; font-weight: 600; }
-.send-step-labels span { flex: 1; text-align: center; }
-#send-view[data-step="1"] .send-step-labels span:nth-child(1),
+.send-step-labels > span, .send-step-labels > button { min-width: 0; flex: 1; text-align: center; }
+.send-step-labels .send-recipient-step-edit { padding: 0; display: flex; align-items: center; justify-content: flex-start; gap: 4px; overflow: hidden; border: 0; color: #c9c9dc; background: transparent; font: 500 10px/1.3 'JetBrains Mono', ui-monospace, monospace; white-space: nowrap; }
+.recipient-step-address { min-width: 0; display: flex; align-items: center; gap: 1px; white-space: nowrap; }
+.recipient-step-address > span:first-child, .recipient-step-address > span:last-child { flex: 0 0 auto; }
+.recipient-step-address > span:nth-child(2) { flex: 0 0 auto; }
+.send-recipient-step-edit svg { width: 11px; height: 11px; flex: 0 0 11px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#send-view[data-step="1"] .send-step-labels > :nth-child(1),
 #send-view[data-step="2"] .send-step-labels span:nth-child(2),
 #send-view[data-step="3"] .send-step-labels span:nth-child(3),
 #send-view[data-step="4"] .send-step-labels span:nth-child(4) { color: #c9cae0; }
@@ -649,24 +654,54 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 .recipient-edit-card .lab { color: #8d8fa8; font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 .recipient-edit-card .mono { min-width: 0; flex: 1; overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .recipient-edit-card svg { width: 16px; height: 16px; flex: 0 0 16px; fill: none; stroke: #8d8fa8; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.amount-stage-content { gap: 15px; }
-.amount-entry-card { padding: 7px 4px 2px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.amount-stage-content { gap: 0; }
+.amount-entry-card { margin-top: 48px; padding: 0 4px 2px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .amount-entry-card .send-label-row { width: auto; align-self: center; }
+.amount-entry-card .send-label-row { display: none; }
 .amount-entry-card .send-label-row label { color: #8d8fa8; font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
-.amount-entry-line { width: 100%; display: flex; align-items: baseline; justify-content: center; }
+.amount-entry-line { width: 100%; height: 68px; flex: 0 0 68px; display: flex; align-items: center; justify-content: center; }
 .amount-value-group { max-width: 100%; display: flex; align-items: baseline; justify-content: center; gap: 8px; }
-.amount-entry-line input { min-width: 0; max-width: 100%; flex: 0 1 auto; padding: 0; border: 0; outline: 0; color: #f4f4fb; background: transparent; font: 700 40px/1.18 Inter, system-ui, sans-serif; letter-spacing: -.04em; text-align: center; font-variant-numeric: tabular-nums; }
+.amount-entry-line input { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; flex: 1 1 100%; padding: 0; border: 0; outline: 0; color: #f4f4fb; background: transparent; font: 700 60px/1.12 Inter, system-ui, sans-serif; letter-spacing: -.04em; text-align: center; font-variant-numeric: tabular-nums; }
 .amount-entry-line input::placeholder { color: #55566e; }
 .amount-value-group > span { flex: 0 0 auto; color: #8d8fa8; font-size: 14px; }
-.amount-btc-equivalent { color: #8d8fa8; font-size: 12px; }
-.amount-source-limit { color: #8d8fa8; font-size: 10px; }
-.amount-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
-.amount-chips button { min-width: 0; height: 36px; padding: 0 4px; border: 1px solid #23233a; border-radius: 11px; color: #c9cae0; background: #14141f; font-size: 11px; font-weight: 600; }
-.amount-chips button:hover:not(:disabled), .amount-chips button.is-selected { border-color: #7c78ff; background: #252342; color: #f4f4fb; }
+.amount-btc-equivalent { color: #b4b4cc; font-size: 14px; }
+.amount-chips { margin-top: 26px; padding: 4px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; border: 1px solid #26263a; border-radius: 14px; background: #151522; }
+.amount-chips[hidden], .amount-available-row[hidden] { display: none; }
+.amount-chips button { min-width: 0; height: 40px; padding: 0 4px; border: 1px solid transparent; border-radius: 11px; color: #b4b4cc; background: transparent; font-size: 12px; font-weight: 600; }
+.amount-chips button:hover:not(:disabled), .amount-chips button.is-selected { border-color: #7c78ff; background: #2a2a50; color: #f4f4fb; }
 .amount-chips button:disabled { opacity: .38; cursor: not-allowed; }
-.amount-fee-row { padding: 10px 4px; display: flex; align-items: center; justify-content: space-between; border-top: 1px solid #23233a; color: #8d8fa8; font-size: 11px; }
-.amount-fee-row strong { color: #d7d5f0; font-size: 11px; font-weight: 600; }
+.amount-available-row { margin-top: 20px; display: flex; align-items: center; justify-content: center; gap: 10px; color: #b4b4cc; font-size: 10px; }
+.amount-available-row strong { color: #b4b4cc; font-weight: 500; }
+.amount-available-row button { min-width: 44px; height: 28px; padding: 0 10px; border: 1px solid #2a2a40; border-radius: 999px; color: #f2f2f8; background: #151522; font-size: 10px; font-weight: 600; }
+.amount-available-row button:disabled { opacity: .45; cursor: not-allowed; }
+.amount-fee-row { width: 100%; margin-top: 26px; padding: 12px 14px; display: flex; align-items: center; justify-content: space-between; border: 1px solid #2a2a40; border-radius: 14px; color: #f2f2f8; background: #151522; text-align: left; cursor: pointer; }
+.amount-fee-row > span:first-child { display: flex; flex-direction: column; gap: 3px; }
+.amount-fee-row strong { color: #f2f2f8; font-size: 13px; font-weight: 600; }
+.amount-fee-row small { color: #b4b4cc; font-size: 11px; }
 .fee-estimate-value { display: flex; align-items: center; gap: 8px; }
+.fee-estimate-value > span { color: #9a9ab5; font-size: 19px; }
+.fee-picker { position: absolute; z-index: 20; inset: 0; display: flex; align-items: flex-end; }
+.fee-picker[hidden] { display: none; }
+.fee-picker-backdrop { position: absolute; inset: 0; border: 0; background: #0009; }
+.fee-picker-sheet { position: relative; z-index: 1; width: 100%; padding: 12px 20px 20px; border-top: 1px solid #2a2a40; border-radius: 24px 24px 0 0; background: #151522; box-shadow: 0 -12px 40px #0005; }
+.fee-picker-handle { width: 40px; height: 4px; margin: 0 auto 14px; border-radius: 4px; background: #3a3a55; }
+.fee-picker-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.fee-picker-heading strong { font-size: 18px; }
+.fee-picker-heading span { color: #9a9ab5; font-size: 11px; }
+.fee-picker-options { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.fee-picker-options button { min-height: 60px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; border: 1.5px solid #2a2a40; border-radius: 14px; color: #f2f2f8; background: #1b1b2c; text-align: left; }
+.fee-picker-options button[aria-pressed="true"] { border-color: #8b7cff; background: #202040; }
+.fee-picker-options button > span { display: flex; flex-direction: column; gap: 3px; }
+.fee-picker-options button strong { font-size: 14px; }
+.fee-picker-options button small { color: #b4b4cc; font-size: 11px; }
+.fee-picker-options button b, .custom-fee-controls strong { font: 14px 'JetBrains Mono', ui-monospace, monospace; }
+.custom-fee-toggle { margin: 10px 0 6px; padding: 10px 0; border: 0; color: #a79cff; background: none; font-size: 13px; }
+.custom-fee-controls { margin-bottom: 12px; padding: 6px; display: flex; align-items: center; justify-content: space-between; border: 1px solid #2a2a40; border-radius: 14px; background: #0c0c16; }
+.custom-fee-controls[hidden] { display: none; }
+.custom-fee-controls button { width: 44px; height: 40px; border: 1px solid #2a2a40; border-radius: 12px; color: #f2f2f8; background: #151522; font-size: 19px; }
+.custom-fee-controls small { color: #9a9ab5; font: 11px Inter, sans-serif; }
+.fee-picker-sheet .primary { margin-top: 4px; }
+.fee-retry { align-self: flex-start; border: 0; color: #a79cff; background: transparent; font-size: 11px; }
 .fee-retry { padding: 0; border: 0; color: #a99cff; background: transparent; font-size: 11px; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .fee-retry:hover { color: #d7d5f0; }
 .send-actions { flex: 0 0 auto; margin-top: auto; gap: 8px; }
@@ -859,8 +894,8 @@ html.fullscreen .network-sheet-panel{width:min(380px,100vw)}
   color: #8a8ca6;
   font-size: 11px;
 }
-.send-view[data-stage="recipient"] .send-step-labels span { font-weight: 500; }
-.send-view[data-stage="recipient"] .send-step-labels span:first-child {
+.send-view[data-stage="recipient"] .send-step-labels > * { font-weight: 500; }
+.send-view[data-stage="recipient"] .send-step-labels > :first-child {
   color: #f1efe9;
   font-weight: 600;
 }

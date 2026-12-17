@@ -75,6 +75,7 @@ const NETWORK_KEY = 'pq-wallet-active-network-v1';
 const DAPP_CONNECTIONS_KEY = 'pq-wallet-active-dapp-connections-v1';
 const DAPP_PENDING_KEY = 'pq-wallet-pending-dapp-requests-v1';
 const LEVEL_KEY = 'pq-wallet-default-pqsb-level-v1';
+const BALANCE_UNIT_KEY = 'pq-wallet-balance-unit-sats-v1';
 const HISTORY_KEY = 'pq-wallet-transaction-history-v1';
 const SNAPSHOT_KEY = 'pq-wallet-network-snapshots-v1';
 const BTC_PRICE_CACHE_KEY = 'pq-wallet-btc-usd-cache-v1';
@@ -128,6 +129,9 @@ let qrScanMessageTimer = null;
 let qrCameraResumePromise = null;
 let sendFeeEstimateSats = 1_100;
 let sendFeeRate = 1;
+let sendFeeRates = null;
+let sendFeeChoice = 'normal';
+let customSendFeeRate = 1;
 let sendFeeEstimateReady = false;
 let sendRecoveryAvailable = false;
 let sendFeeEstimateRequestId = 0;
@@ -436,7 +440,47 @@ function parseSats(value) {
   if (amount <= 0n || amount > 2_100_000_000_000_000n) return null;
   return Number(amount);
 }
-function coinAmount(satoshi, networkId) { return `${(Number(satoshi) / 100_000_000).toFixed(8)} ${coinUnit(networkId)}`; }
+function parseSendAmount(value) {
+  const text = String(value).trim();
+  if (balanceInSats) return parseSats(text);
+  if (!/^\d+(?:\.\d{0,8})?$/.test(text)) return null;
+  const [whole, fraction = ''] = text.split('.');
+  const amount = BigInt(whole) * 100_000_000n + BigInt((fraction + '00000000').slice(0, 8));
+  if (amount <= 0n || amount > 2_100_000_000_000_000n) return null;
+  return Number(amount);
+}
+function limitBtcAmountPrecision(input) {
+  const raw = input.value;
+  const cursor = input.selectionStart ?? raw.length;
+  const clean = (value) => {
+    let result = '';
+    let hasDecimal = false;
+    let fractionalDigits = 0;
+    for (const char of value) {
+      if (char >= '0' && char <= '9') {
+        if (hasDecimal && fractionalDigits >= 8) continue;
+        result += char;
+        if (hasDecimal) fractionalDigits += 1;
+      } else if (char === '.' && !hasDecimal) {
+        result += char;
+        hasDecimal = true;
+      }
+    }
+    return result;
+  };
+  const next = clean(raw);
+  if (next === raw) return;
+  const nextCursor = clean(raw.slice(0, cursor)).length;
+  input.value = next;
+  input.setSelectionRange(nextCursor, nextCursor);
+}
+function formatSendAmount(amountSats) {
+  return balanceInSats ? String(Number(amountSats)) : (Number(amountSats) / 100_000_000).toFixed(8);
+}
+function formatCoinAmount(satoshi) {
+  return (Number(satoshi) / 100_000_000).toFixed(8).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+}
+function coinAmount(satoshi, networkId) { return `${formatCoinAmount(satoshi)} ${coinUnit(networkId)}`; }
 function setRecipientButtonState(hasAddress) {
   const button = byId('paste-destination');
   button.classList.toggle('is-clear', hasAddress);
@@ -690,25 +734,28 @@ async function fetchJsonWithTimeout(url, timeoutMs = 30_000, purpose = 'the requ
     externalSignal?.removeEventListener('abort', abortForExternalSignal);
   }
 }
-async function fetchRecommendedFeeRate(network, timeoutMs) {
+async function fetchRecommendedFeeRates(network, timeoutMs) {
   const providers = [
     {
       name: 'Mempool.space',
       url: `${apiBases[network]}/v1/fees/recommended`,
-      feeRate: (fees) => [fees.halfHourFee, fees.hourFee],
+      rates: (fees) => ({ slow: fees.economyFee ?? fees.hourFee, normal: fees.halfHourFee ?? fees.hourFee, fast: fees.fastestFee ?? fees.halfHourFee }),
     },
     {
       name: 'Blockstream Esplora',
       url: `${esploraApiBases[network]}/fee-estimates`,
-      feeRate: (fees) => [fees['3'], fees['6'], fees['2'], fees['1']],
+      rates: (fees) => ({ slow: fees['6'] ?? fees['25'], normal: fees['3'] ?? fees['6'], fast: fees['1'] ?? fees['2'] }),
     },
   ];
   const errors = [];
   for (const provider of providers) {
     try {
       const fees = await fetchJsonWithTimeout(provider.url, timeoutMs, 'the current fee estimate', provider.name);
-      const feeRate = provider.feeRate(fees).map(Number).find((rate) => Number.isFinite(rate) && rate > 0);
-      if (feeRate !== undefined) return Math.max(1, feeRate);
+      const rates = Object.fromEntries(Object.entries(provider.rates(fees)).map(([tier, value]) => [tier, Number(value)]));
+      if (Object.values(rates).some((rate) => Number.isFinite(rate) && rate > 0)) {
+        const normal = Math.max(1, rates.normal || rates.slow || rates.fast);
+        return { slow: Math.max(1, rates.slow || normal), normal, fast: Math.max(normal, 1, rates.fast || normal) };
+      }
       throw new Error(`${provider.name} returned no usable fee estimate.`);
     } catch (error) {
       errors.push(error instanceof Error ? error.message : `${provider.name} failed.`);
@@ -1899,7 +1946,11 @@ function estimateSpendVsize(locks, outputCount = 2) {
 }
 
 function estimateSpendFee(locks, outputCount = 2) {
-  return Math.max(1_000, Math.ceil(Math.max(1, sendFeeRate) * estimateSpendVsize(locks, outputCount)));
+  return estimateSpendFeeAtRate(locks, outputCount, sendFeeRate);
+}
+
+function estimateSpendFeeAtRate(locks, outputCount, feeRate) {
+  return Math.max(1_000, Math.ceil(Math.max(1, feeRate) * estimateSpendVsize(locks, outputCount)));
 }
 
 function supportsMultiVaultSpend(lock) {
@@ -2027,7 +2078,7 @@ function getMaximumSpend() {
 }
 
 function renderAmountStep() {
-  const amountValue = parseSats(byId('send-amount').value);
+  const amountValue = parseSendAmount(byId('send-amount').value);
   const plan = chooseSpendPlan(amountValue, currentSpend?.preferredLockId, currentSpend?.maxSpend === true);
   const lock = plan.locks[0] || currentSpend?.lock || null;
   const maxAmount = getMaximumSpend();
@@ -2038,12 +2089,29 @@ function renderAmountStep() {
   }
   const amount = amountValue || 0;
   const amountInput = byId('send-amount');
-  amountInput.style.width = `${Math.min(260, Math.max(70, (amountInput.value || amountInput.placeholder).length * 24))}px`;
-  byId('recipient-preview').textContent = compactAddress(byId('destination').value.trim());
-  byId('amount-source-limit').textContent = sendFeeEstimateReady
-    ? `Max spendable across available vaults: ${maxAmount.toLocaleString()} sats`
-    : 'Max spendable across available vaults: Checking…';
-  byId('amount-btc-equivalent').textContent = `≈ ${(amount / 100_000_000).toFixed(8)} ${coinUnit(lock?.networkId)}`;
+  amountInput.inputMode = balanceInSats ? 'numeric' : 'decimal';
+  const amountText = amountInput.value || amountInput.placeholder;
+  const amountLine = amountInput.closest('.amount-entry-line');
+  const availableWidth = Math.max(80, amountLine.clientWidth - 8);
+  const baseFontSize = 60;
+  const estimatedWidthAtBaseSize = amountText.length * baseFontSize * 0.66;
+  const fontSize = Math.min(baseFontSize, baseFontSize * (availableWidth - 12) / Math.max(1, estimatedWidthAtBaseSize));
+  amountInput.style.fontSize = `${Math.max(28, fontSize)}px`;
+  amountInput.style.width = '100%';
+  const recipientAddress = byId('destination').value.trim();
+  const showRecipientEdges = recipientAddress.length > 12;
+  byId('recipient-preview-prefix').textContent = showRecipientEdges ? recipientAddress.slice(0, 6) : recipientAddress;
+  byId('recipient-preview-suffix').textContent = showRecipientEdges ? recipientAddress.slice(-4) : '';
+  byId('recipient-preview-ellipsis').hidden = !showRecipientEdges;
+  byId('edit-recipient').setAttribute('aria-label', recipientAddress ? `Edit recipient ${recipientAddress}` : 'Edit recipient');
+  byId('send-amount-unit').textContent = balanceInSats ? 'sats' : coinUnit(lock?.networkId);
+  byId('amount-btc-equivalent').textContent = balanceInSats
+    ? `≈ ${formatCoinAmount(amount)} ${coinUnit(lock?.networkId)}`
+    : `≈ ${amount.toLocaleString()} sats`;
+  byId('amount-chips').hidden = true;
+  byId('amount-available-row').hidden = Boolean(dappPaymentRequestId);
+  byId('amount-available-sats').textContent = maxAmount.toLocaleString();
+  byId('amount-available-max').disabled = !sendFeeEstimateReady || maxAmount <= 0;
   if (dappPaymentRequestId) {
     const fiat = usdForSats(amount, lock?.networkId || activeNetworkId);
     byId('dapp-payment-fiat').textContent = fiat;
@@ -2051,6 +2119,7 @@ function renderAmountStep() {
   }
   sendFeeEstimateSats = plan.fee || 0;
   byId('send-fee-preview').textContent = sendFeeEstimateReady ? `${sendFeeEstimateSats.toLocaleString()} sats` : 'Checking…';
+  if (sendFeeRates) renderFeePicker();
   document.querySelectorAll('[data-amount]').forEach((button) => {
     const raw = button.dataset.amount;
     const value = raw === 'max' ? maxAmount : Number(raw);
@@ -2067,21 +2136,26 @@ async function loadSendFeeEstimate(spend = currentSpend) {
   sendFeeEstimateReady = false;
   byId('send-fee-preview').textContent = 'Checking…';
   byId('retry-fee').hidden = true;
+  byId('open-fee-picker').disabled = true;
   renderAmountStep();
   try {
     const network = spend.lock.networkId;
-    const feeRate = await fetchRecommendedFeeRate(network, 10_000);
+    const feeRates = await fetchRecommendedFeeRates(network, 10_000);
     if (requestId !== sendFeeEstimateRequestId || currentSpend !== spend || sendStage !== 'amount') return false;
-    sendFeeRate = feeRate;
+    sendFeeRates = feeRates;
+    if (sendFeeChoice !== 'custom') sendFeeChoice = 'normal';
+    sendFeeRate = sendFeeChoice === 'custom' ? customSendFeeRate : feeRates[sendFeeChoice];
     const maxSpend = spend.maxSpend === true;
     if (maxSpend) {
       const maxAmount = getMaximumSpend();
-      byId('send-amount').value = maxAmount ? String(maxAmount) : '';
+      byId('send-amount').value = maxAmount ? formatSendAmount(maxAmount) : '';
     }
     sendFeeEstimateSats = estimateSpendFee(
-      chooseSpendPlan(parseSats(byId('send-amount').value), spend.preferredLockId, maxSpend).locks,
+      chooseSpendPlan(parseSendAmount(byId('send-amount').value), spend.preferredLockId, maxSpend).locks,
       maxSpend ? 1 : 2,
     );
+    byId('open-fee-picker').disabled = false;
+    renderFeePicker();
     sendFeeEstimateReady = true;
     setSendStatus('');
     renderAmountStep();
@@ -2089,11 +2163,32 @@ async function loadSendFeeEstimate(spend = currentSpend) {
   } catch (error) {
     if (requestId !== sendFeeEstimateRequestId || currentSpend !== spend || sendStage !== 'amount') return false;
     byId('send-fee-preview').textContent = 'Unavailable';
-    byId('amount-source-limit').textContent = 'Max spendable across available vaults: Unavailable';
     byId('retry-fee').hidden = false;
+    byId('open-fee-picker').disabled = true;
     setSendStatus(error instanceof Error ? error.message : 'Could not check the current fee.');
     return false;
   }
+}
+
+function renderFeePicker() {
+  if (!sendFeeRates) return;
+  const maxSpend = currentSpend?.maxSpend === true;
+  const locks = chooseSpendPlan(parseSendAmount(byId('send-amount').value), currentSpend?.preferredLockId, maxSpend).locks;
+  const outputCount = maxSpend ? 1 : 2;
+  const labels = { slow: 'Slow', normal: 'Normal', fast: 'Fast', custom: 'Custom' };
+  const eta = { slow: '~1 hour', normal: '~30 min', fast: '~10 min' };
+  for (const tier of ['slow', 'normal', 'fast']) {
+    const rate = sendFeeRates[tier];
+    byId(`fee-${tier}-eta`).textContent = eta[tier];
+    byId(`fee-${tier}-value`).textContent = `${estimateSpendFeeAtRate(locks, outputCount, rate).toLocaleString()} sats`;
+    document.querySelector(`[data-fee-speed="${tier}"]`).setAttribute('aria-pressed', String(sendFeeChoice === tier));
+  }
+  byId('send-fee-tier-label').textContent = `${labels[sendFeeChoice]} · ${sendFeeRate.toLocaleString()} sat/vB`;
+  byId('custom-fee-rate').textContent = customSendFeeRate.toLocaleString();
+  byId('custom-fee-controls').hidden = sendFeeChoice !== 'custom';
+  byId('toggle-custom-fee').textContent = sendFeeChoice === 'custom' ? 'Hide custom rate' : 'Set custom rate ›';
+  byId('apply-fee-choice').textContent = `Use ${labels[sendFeeChoice]} · ${sendFeeEstimateSats.toLocaleString()} sats`;
+  byId('open-fee-picker').disabled = !sendFeeEstimateReady;
 }
 
 function openSend(preferredLockId = null, { skipRecovery = false } = {}) {
@@ -2126,6 +2221,9 @@ function openSend(preferredLockId = null, { skipRecovery = false } = {}) {
   sendFeeEstimateRequestId += 1;
   sendFeeEstimateSats = 1_100;
   sendFeeRate = 1;
+  sendFeeRates = null;
+  sendFeeChoice = 'normal';
+  customSendFeeRate = 1;
   sendFeeEstimateReady = false;
   const plan = chooseSpendPlan(null, preferredLockId);
   const selected = plan.locks[0] || null;
@@ -2188,7 +2286,7 @@ async function openDappPaymentReview() {
   byId('destination').value = dappPaymentDetails.address;
   byId('destination').readOnly = true;
   byId('destination').dispatchEvent(new Event('input', { bubbles: true }));
-  byId('send-amount').value = String(dappPaymentDetails.amountSats);
+  byId('send-amount').value = formatSendAmount(dappPaymentDetails.amountSats);
   byId('send-amount').readOnly = true;
   byId('edit-recipient').hidden = true;
   document.querySelectorAll('.amount-chips [data-amount]').forEach((button) => { button.hidden = true; });
@@ -2300,7 +2398,7 @@ byId('continue-recipient').addEventListener('click', async () => {
   sendFeeEstimateReady = false;
   byId('amount-validation').hidden = true;
   byId('amount-validation').textContent = '';
-  byId('send-amount').value = pendingQrAmountSats ? String(pendingQrAmountSats) : '';
+  byId('send-amount').value = pendingQrAmountSats ? formatSendAmount(pendingQrAmountSats) : '';
   pendingQrAmountSats = null;
   setStage('amount');
   byId('send-amount').dispatchEvent(new Event('input', { bubbles: true }));
@@ -2310,19 +2408,69 @@ byId('retry-fee').addEventListener('click', () => {
   setSendStatus('');
   void loadSendFeeEstimate();
 });
+byId('open-fee-picker').addEventListener('click', () => {
+  if (!sendFeeEstimateReady) return;
+  renderFeePicker();
+  byId('fee-picker').hidden = false;
+  byId('open-fee-picker').setAttribute('aria-expanded', 'true');
+});
+function closeFeePicker() {
+  byId('fee-picker').hidden = true;
+  byId('open-fee-picker').setAttribute('aria-expanded', 'false');
+}
+byId('fee-picker-backdrop').addEventListener('click', closeFeePicker);
+document.querySelectorAll('[data-fee-speed]').forEach((button) => button.addEventListener('click', () => {
+  sendFeeChoice = button.dataset.feeSpeed;
+  sendFeeRate = sendFeeRates[sendFeeChoice];
+  sendFeeEstimateSats = estimateSpendFee(chooseSpendPlan(parseSendAmount(byId('send-amount').value), currentSpend?.preferredLockId, currentSpend?.maxSpend === true).locks, currentSpend?.maxSpend ? 1 : 2);
+  if (currentSpend?.maxSpend) byId('send-amount').value = formatSendAmount(getMaximumSpend());
+  sendFeeEstimateReady = true;
+  renderAmountStep();
+}));
+byId('toggle-custom-fee').addEventListener('click', () => {
+  sendFeeChoice = sendFeeChoice === 'custom' ? 'normal' : 'custom';
+  sendFeeRate = sendFeeChoice === 'custom' ? customSendFeeRate : sendFeeRates.normal;
+  sendFeeEstimateSats = estimateSpendFee(chooseSpendPlan(parseSendAmount(byId('send-amount').value), currentSpend?.preferredLockId, currentSpend?.maxSpend === true).locks, currentSpend?.maxSpend ? 1 : 2);
+  renderAmountStep();
+});
+for (const [id, delta] of [['custom-fee-decrease', -0.1], ['custom-fee-increase', 0.1]]) {
+  byId(id).addEventListener('click', () => {
+    customSendFeeRate = Math.max(1, Math.round((customSendFeeRate + delta) * 10) / 10);
+    sendFeeRate = customSendFeeRate;
+    sendFeeEstimateSats = estimateSpendFee(chooseSpendPlan(parseSendAmount(byId('send-amount').value), currentSpend?.preferredLockId, currentSpend?.maxSpend === true).locks, currentSpend?.maxSpend ? 1 : 2);
+    renderAmountStep();
+  });
+}
+byId('apply-fee-choice').addEventListener('click', closeFeePicker);
 byId('edit-recipient').addEventListener('click', () => { setSendStatus(''); setStage('recipient'); });
 document.querySelectorAll('[data-amount]').forEach((button) => button.addEventListener('click', () => {
   if (button.dataset.amount === 'max') {
     const max = getMaximumSpend();
     if (currentSpend) currentSpend.maxSpend = true;
-    byId('send-amount').value = max ? String(max) : '';
+    byId('send-amount').value = max ? formatSendAmount(max) : '';
   } else {
     if (currentSpend) currentSpend.maxSpend = false;
-    byId('send-amount').value = button.dataset.amount;
+    byId('send-amount').value = formatSendAmount(Number(button.dataset.amount));
   }
   byId('send-amount').dispatchEvent(new Event('input', { bubbles: true }));
 }));
+byId('amount-available-max').addEventListener('click', () => {
+  const max = getMaximumSpend();
+  if (currentSpend) currentSpend.maxSpend = true;
+  byId('send-amount').value = max ? formatSendAmount(max) : '';
+  byId('send-amount').dispatchEvent(new Event('input', { bubbles: true }));
+});
+byId('send-amount').addEventListener('beforeinput', (event) => {
+  if (event.inputType.startsWith('delete') || typeof event.data !== 'string') return;
+  const input = byId('send-amount');
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? start;
+  const proposed = `${input.value.slice(0, start)}${event.data}${input.value.slice(end)}`;
+  const valid = balanceInSats ? /^\d*$/.test(proposed) : /^\d*(?:\.\d{0,8})?$/.test(proposed);
+  if (!valid) event.preventDefault();
+});
 byId('send-amount').addEventListener('input', (event) => {
+  if (!balanceInSats) limitBtcAmountPrecision(byId('send-amount'));
   if (event.isTrusted && currentSpend) currentSpend.maxSpend = false;
   const validation = byId('amount-validation');
   const raw = byId('send-amount').value.trim();
@@ -2333,16 +2481,18 @@ byId('send-amount').addEventListener('input', (event) => {
     renderAmountStep();
     return;
   }
-  const amount = parseSats(raw);
+  const amount = parseSendAmount(raw);
   renderAmountStep();
   const plan = chooseSpendPlan(amount, currentSpend?.preferredLockId, currentSpend?.maxSpend === true);
   const valid = amount !== null && plan.canCover && plan.fee <= 20_000;
   validation.textContent = amount === null
-    ? 'Enter a positive whole number of sats.'
+    ? balanceInSats ? 'Enter a positive whole number of sats.' : 'Enter a positive BTC amount with up to 8 decimal places.'
     : valid ? '' : !currentSpend?.sourceCanCover
       ? plan.legacyOnly
         ? 'These older vaults can’t be combined in one send. Spend them individually or use new vaults for a combined send.'
         : 'Not enough confirmed funds across compatible vaults for this amount, fees, and change.'
+      : amount > getMaximumSpend()
+        ? 'Amount exceeds the available spendable balance.'
       : plan.fee > 20_000
         ? 'The estimated network fee exceeds the 20,000 sat send limit.'
         : 'Amount plus the estimated fee must leave enough for a fresh vault.';
@@ -2515,6 +2665,7 @@ byId('home-refresh-retry').addEventListener('click', () => {
 });
 byId('coin-unit').addEventListener('click', () => {
   balanceInSats = !balanceInSats;
+  chrome.storage.local.set({ [BALANCE_UNIT_KEY]: balanceInSats }).catch(() => {});
   renderBalance();
   renderHistory();
 });
@@ -2686,7 +2837,7 @@ byId('transaction-detail-copy').addEventListener('click', async () => {
 async function previewCurrentSpend() {
   if (!currentSpend) return;
   const destination = byId('destination').value.trim();
-  let recipientSats = parseSats(byId('send-amount').value);
+  let recipientSats = parseSendAmount(byId('send-amount').value);
   const maxSpend = currentSpend.maxSpend === true;
   let plan = chooseSpendPlan(recipientSats, currentSpend.preferredLockId, maxSpend);
   let lock = plan.locks[0] || currentSpend.lock;
@@ -2715,11 +2866,12 @@ async function previewCurrentSpend() {
           ? 'Not enough confirmed funds across compatible vaults for this amount and the network fee.'
           : 'Not enough confirmed funds across compatible vaults for this amount, the network fee, and a fresh change vault.');
     }
-    const feeRate = await fetchRecommendedFeeRate(lock.networkId, 10_000);
-    sendFeeRate = feeRate;
+    if (!sendFeeEstimateReady || !Number.isFinite(sendFeeRate) || sendFeeRate < 1) {
+      throw new Error('Choose a valid network fee before reviewing this spend.');
+    }
     if (maxSpend) {
       recipientSats = getMaximumSpend();
-      byId('send-amount').value = recipientSats ? String(recipientSats) : '';
+      byId('send-amount').value = recipientSats ? formatSendAmount(recipientSats) : '';
       plan = chooseSpendPlan(recipientSats, currentSpend.preferredLockId, true);
       if (!plan.canCover) throw new Error('Not enough confirmed funds across compatible vaults for this amount and the network fee.');
       lock = plan.locks[0] || currentSpend.lock;
@@ -2826,11 +2978,15 @@ async function previewCurrentSpend() {
     amountLabel.className = 'review-amount-label';
     amountLabel.textContent = dappPaymentRequestId ? 'AMOUNT' : 'YOU SEND';
     const amountValue = document.createElement('strong');
-    amountValue.textContent = Number(built.sendSats).toLocaleString();
+    amountValue.textContent = balanceInSats
+      ? Number(built.sendSats).toLocaleString()
+      : formatCoinAmount(built.sendSats);
     const amountUnit = document.createElement('span');
-    amountUnit.textContent = 'sats';
+    amountUnit.textContent = balanceInSats ? 'sats' : coinUnit(signingLock.networkId);
     const amountCoin = document.createElement('small');
-    amountCoin.textContent = coinAmount(built.sendSats, signingLock.networkId);
+    amountCoin.textContent = balanceInSats
+      ? coinAmount(built.sendSats, signingLock.networkId)
+      : `≈ ${Number(built.sendSats).toLocaleString()} sats`;
     amountCard.append(amountLabel, amountValue, amountUnit, amountCoin);
     if (dappPaymentRequestId) {
       const amountUsd = document.createElement('small');
@@ -3974,8 +4130,9 @@ async function initializeWalletContent({ revealFrom = null, isCurrent = () => tr
     dappPaymentDetails = request;
     activeNetworkId = request.networkId;
   }
-  const stored = await chrome.storage.local.get([NETWORK_KEY, LEVEL_KEY]);
+  const stored = await chrome.storage.local.get([NETWORK_KEY, LEVEL_KEY, BALANCE_UNIT_KEY]);
   if (!isCurrent()) return;
+  balanceInSats = stored[BALANCE_UNIT_KEY] === true;
   const savedNetwork = stored[NETWORK_KEY];
   if (!dappPaymentRequestId && networkNames[savedNetwork]) activeNetworkId = savedNetwork;
   const savedLevel = Number(stored[LEVEL_KEY]);
