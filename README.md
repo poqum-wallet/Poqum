@@ -19,8 +19,14 @@ The extension supports Bitcoin Mainnet and Testnet 4. Testnet 4 is selected by
 default. Mainnet transactions use real bitcoin; review the network, recipient,
 amount, inputs, and fee before signing or broadcasting.
 
-PQSB vaults are single-use. The current spend flow spends one confirmed funding
-output at a time.
+PQSB vaults are single-use. A spend can combine multiple confirmed funding
+outputs from separate vaults.
+
+### Testnet4 transaction example
+
+[View this multi-input, multi-output PQSB transaction on Testnet4](https://mempool.space/testnet4/tx/4cbd330ad784f52b7628e47dabed9409d477e6a557c2022aeb9b1da9649a93fb).
+It’s an on-chain example of a post-quantum spend with multiple inputs and
+outputs. Testnet4 coins have no monetary value.
 
 ## Install in Chrome
 
