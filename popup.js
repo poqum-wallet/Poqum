@@ -2075,11 +2075,11 @@ function chooseSpendPlan(amountSats = null, preferredLockId = null, allowNoChang
   };
 }
 
-function getMaximumSpend() {
+function getMaximumSpend(feeRate = sendFeeRate) {
   const locks = getFundedSpendLocks();
   const singleMaximum = locks.reduce((maximum, lock) => Math.max(
     maximum,
-    maximumRecipientSats(spendableValueSats(lock), estimateSpendFee([lock], 1)),
+    maximumRecipientSats(spendableValueSats(lock), estimateSpendFeeAtRate([lock], 1, feeRate)),
   ), 0);
   const compatible = locks.filter(supportsMultiVaultSpend);
   let multiTotal = 0;
@@ -2088,7 +2088,7 @@ function getMaximumSpend() {
   for (const lock of compatible) {
     selected.push(lock);
     multiTotal += spendableValueSats(lock);
-    multiMaximum = Math.max(multiMaximum, maximumRecipientSats(multiTotal, estimateSpendFee(selected, 1)));
+    multiMaximum = Math.max(multiMaximum, maximumRecipientSats(multiTotal, estimateSpendFeeAtRate(selected, 1, feeRate)));
   }
   return Math.max(singleMaximum, multiMaximum, 0);
 }
@@ -2200,7 +2200,8 @@ function renderFeePicker() {
   const eta = { slow: '~1 hour', normal: '~30 min', fast: '~10 min' };
   for (const tier of ['slow', 'normal', 'fast']) {
     const rate = sendFeeRates[tier];
-    const locks = chooseSpendPlan(amount, currentSpend?.preferredLockId, maxSpend, rate).locks;
+    const tierAmount = maxSpend ? getMaximumSpend(rate) : amount;
+    const locks = chooseSpendPlan(tierAmount, currentSpend?.preferredLockId, maxSpend, rate).locks;
     byId(`fee-${tier}-eta`).textContent = eta[tier];
     byId(`fee-${tier}-value`).textContent = `${estimateSpendFeeAtRate(locks, outputCount, rate).toLocaleString()} sats`;
     document.querySelector(`[data-fee-speed="${tier}"]`).setAttribute('aria-pressed', String(sendFeeChoice === tier));
