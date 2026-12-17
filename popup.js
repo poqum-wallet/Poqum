@@ -157,10 +157,87 @@ function showView(view) {
   byId(`${view}-view`).scrollTop = 0;
 }
 
+let activeUnlockReveal = null;
+function cancelUnlockReveal() {
+  if (!activeUnlockReveal) return;
+  const reveal = activeUnlockReveal;
+  activeUnlockReveal = null;
+  reveal.animations.forEach((animation) => animation.cancel());
+  document.body.classList.remove('unlock-transition-running');
+  byId('home-view').style.opacity = '';
+  byId('security-view').style.opacity = '';
+  byId('unlock-reveal-pulse').hidden = true;
+}
+
+async function revealUnlockedHome(origin) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    showView('home');
+    return true;
+  }
+
+  cancelUnlockReveal();
+  const body = document.body;
+  const security = byId('security-view');
+  const home = byId('home-view');
+  const pulse = byId('unlock-reveal-pulse');
+  const bodyRect = body.getBoundingClientRect();
+  const originRect = (origin || byId('unlock-wallet')).getBoundingClientRect();
+  const x = originRect.left + originRect.width / 2 - bodyRect.left;
+  const y = originRect.top + originRect.height / 2 - bodyRect.top;
+  const radius = Math.ceil(Math.hypot(Math.max(x, bodyRect.width - x), Math.max(y, bodyRect.height - y)));
+  const animations = [];
+
+  security.hidden = false;
+  home.hidden = false;
+  for (const id of ['receive-view', 'send-view']) byId(id).hidden = true;
+  home.scrollTop = 0;
+  body.classList.add('unlock-transition-running');
+  pulse.hidden = false;
+  pulse.style.left = `${x - 20}px`;
+  pulse.style.top = `${y - 20}px`;
+
+  animations.push(home.animate([
+    { opacity: 1, clipPath: `circle(0px at ${x}px ${y}px)` },
+    { opacity: 1, clipPath: `circle(${radius}px at ${x}px ${y}px)` },
+  ], { duration: 950, easing: 'cubic-bezier(.65,0,.2,1)', fill: 'both' }));
+  const pulseAnimation = pulse.animate([
+    { transform: 'scale(0)', opacity: 1 },
+    { transform: 'scale(40)', opacity: 0 },
+  ], { duration: 950, easing: 'cubic-bezier(.65,0,.2,1)', fill: 'both' });
+  animations.push(pulseAnimation);
+  animations.push(security.animate([
+    { transform: 'scale(1)', opacity: 1 },
+    { transform: 'scale(.94)', opacity: 0 },
+  ], { duration: 900, easing: 'cubic-bezier(.65,0,.2,1)', fill: 'both' }));
+  for (const [index, selector] of ['.topbar', '.balance-card', '.history-section'].entries()) {
+    const element = home.querySelector(selector);
+    if (!element) continue;
+    animations.push(element.animate([
+      { transform: 'translateY(28px)', opacity: 0 },
+      { transform: 'translateY(0)', opacity: 1 },
+    ], { duration: 600, delay: 380 + index * 90, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'both' }));
+  }
+
+  const reveal = { animations };
+  activeUnlockReveal = reveal;
+  await Promise.all(animations.map((animation) => animation.finished.catch(() => {})));
+  if (activeUnlockReveal !== reveal) return false;
+  security.hidden = true;
+  security.style.opacity = '';
+  body.classList.remove('unlock-transition-running');
+  pulse.hidden = true;
+  pulse.style.left = '';
+  pulse.style.top = '';
+  animations.forEach((animation) => animation.cancel());
+  activeUnlockReveal = null;
+  return true;
+}
+
 let fingerprintUnlockAvailable = false;
 let unlockPasswordNotice = '';
 let fingerprintLoginBusy = false;
 let fingerprintLoginGeneration = 0;
+let passwordUnlockGeneration = 0;
 function renderUnlockDescription() {
   const description = byId('unlock-description');
   description.textContent = unlockPasswordNotice || (fingerprintUnlockAvailable
@@ -170,6 +247,10 @@ function renderUnlockDescription() {
 }
 
 function showSecurity(mode) {
+  if (mode === 'unlock') {
+    cancelUnlockReveal();
+    passwordUnlockGeneration += 1;
+  }
   byId('security-view').hidden = false;
   byId('security-loading').hidden = true;
   byId('password-setup').hidden = mode !== 'setup';
@@ -178,6 +259,10 @@ function showSecurity(mode) {
   byId('password-success').hidden = mode !== 'success';
   for (const id of ['home-view', 'receive-view', 'send-view']) byId(id).hidden = true;
   if (mode === 'unlock') {
+    const unlockButton = byId('unlock-wallet');
+    unlockButton.disabled = false;
+    unlockButton.classList.remove('is-loading');
+    unlockButton.querySelector('span').textContent = 'Unlock wallet';
     byId('unlock-password').value = '';
     fingerprintLoginGeneration += 1;
     fingerprintLoginBusy = false;
@@ -3165,6 +3250,7 @@ byId('unlock-password').addEventListener('input', () => {
 });
 byId('unlock-wallet').addEventListener('click', async () => {
   const button = byId('unlock-wallet');
+  const attempt = ++passwordUnlockGeneration;
   const passphrase = byId('unlock-password').value;
   if (!passphrase) {
     unlockPasswordNotice = 'Enter your password.';
@@ -3179,16 +3265,19 @@ byId('unlock-wallet').addEventListener('click', async () => {
   byId('unlock-error').hidden = true;
   try {
     const result = await sendMessage({ type: 'pqsb:unlock-wallet', passphrase });
+    if (attempt !== passwordUnlockGeneration) return;
     if (!result?.ok) throw new Error(result?.error || 'Could not unlock this wallet.');
     byId('unlock-password').value = '';
     const state = await sendMessage({ type: 'pqsb:wallet-state' });
+    if (attempt !== passwordUnlockGeneration) return;
     if (!state?.ok) throw new Error(state?.error || 'Could not check the wallet profile.');
     if (state.onboardingComplete === false) {
       await chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html?resume=1') });
       return;
     }
-    await initializeWalletContent();
+    await initializeWalletContent({ revealFrom: button, isCurrent: () => attempt === passwordUnlockGeneration });
   } catch (error) {
+    if (attempt !== passwordUnlockGeneration) return;
     const incorrectPassword = error instanceof Error && error.message === 'That password did not unlock this wallet. Try again.';
     unlockPasswordNotice = incorrectPassword ? 'Incorrect password. Try again.' : '';
     renderUnlockDescription();
@@ -3202,8 +3291,10 @@ byId('unlock-wallet').addEventListener('click', async () => {
     byId('unlock-password-field').querySelector('.security-input').classList.add('has-error');
     button.querySelector('span').textContent = 'Unlock wallet';
   } finally {
-    button.classList.remove('is-loading');
-    button.disabled = false;
+    if (attempt === passwordUnlockGeneration) {
+      button.classList.remove('is-loading');
+      button.disabled = false;
+    }
   }
 });
 byId('unlock-fingerprint').addEventListener('click', async () => {
@@ -3244,7 +3335,7 @@ byId('unlock-fingerprint').addEventListener('click', async () => {
       await chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html?resume=1') });
       return;
     }
-    await initializeWalletContent();
+    await initializeWalletContent({ revealFrom: button, isCurrent: () => attempt === fingerprintLoginGeneration });
   } catch {
     if (attempt !== fingerprintLoginGeneration) return;
     button.disabled = false;
@@ -3864,7 +3955,7 @@ byId('open-wallet-after-setup').addEventListener('click', () => initializeWallet
   byId('success-error').hidden = false;
 }));
 
-async function initializeWalletContent() {
+async function initializeWalletContent({ revealFrom = null, isCurrent = () => true } = {}) {
   void refreshConnectedDappBadge();
   if (dappPaymentRequestId) {
     byId('security-view').hidden = false;
@@ -3878,11 +3969,13 @@ async function initializeWalletContent() {
       10_000,
       'Payment request took too long to load. Reload Poqum and try again.',
     );
+    if (!isCurrent()) return;
     if (!request?.ok) throw new Error(request?.error || 'Could not load the dApp payment request.');
     dappPaymentDetails = request;
     activeNetworkId = request.networkId;
   }
   const stored = await chrome.storage.local.get([NETWORK_KEY, LEVEL_KEY]);
+  if (!isCurrent()) return;
   const savedNetwork = stored[NETWORK_KEY];
   if (!dappPaymentRequestId && networkNames[savedNetwork]) activeNetworkId = savedNetwork;
   const savedLevel = Number(stored[LEVEL_KEY]);
@@ -3890,19 +3983,26 @@ async function initializeWalletContent() {
   byId('network').value = activeNetworkId;
   renderDrawerNetwork();
   await loadCachedBitcoinPrice();
+  if (!isCurrent()) return;
   void refreshBitcoinPrice({ force: true });
   const locks = await loadLocks();
+  if (!isCurrent()) return;
   void refreshConnectedDappBadge();
   if (dappPaymentRequestId) {
     if (locks.length) void refreshBalances({ showChecking: false }).catch(() => {});
     else renderHistory();
     await openDappPaymentReview();
   } else {
-    showView('home');
+    if (revealFrom) {
+      if (!(await revealUnlockedHome(revealFrom))) return;
+    } else showView('home');
+    if (!isCurrent()) return;
     showPersistentFingerprintSetup();
     await showDiagnosticsFirstOpenNotice().catch(() => {});
+    if (!isCurrent()) return;
     if (locks.length) await refreshBalances({ showChecking: false });
     else renderHistory();
+    if (!isCurrent()) return;
     await resumeQrCameraAfterPermission();
   }
 }
