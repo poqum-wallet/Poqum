@@ -798,6 +798,7 @@ function setRefreshIndicator(state, { preserveError = false, showChecking = true
   peek.style.top = refreshIndicatorTop;
   retry.style.top = refreshIndicatorTop;
   home.dataset.refreshState = state;
+  if (state !== 'refreshing') byId('home-refresh-button').removeAttribute('data-refreshing');
   if (state === 'refreshing' && !showChecking) home.dataset.refreshIndicatorSuppressed = 'true';
   else delete home.dataset.refreshIndicatorSuppressed;
   if (state === 'failed') home.dataset.refreshError = 'true';
@@ -2588,6 +2589,7 @@ byId('visibility-toggle').addEventListener('click', () => {
   renderHistory();
 });
 byId('home-refresh-button').addEventListener('click', () => {
+  byId('home-refresh-button').setAttribute('data-refreshing', 'true');
   const home = byId('home-view');
   if (home.dataset.refreshState === 'refreshing') {
     if (home.dataset.refreshIndicatorSuppressed === 'true') setRefreshIndicator('refreshing');

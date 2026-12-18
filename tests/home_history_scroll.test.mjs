@@ -40,6 +40,12 @@ test('balance refresh stays click-triggered on the history handle', () => {
   assert.equal(isMainScrollAtTop(1), false);
   assert.equal(isMainScrollAtTop(Number.NaN), false);
   assert.match(popupHtml, /id="home-refresh-button"[^>]*type="button"[^>]*aria-label="Refresh balances"/);
+  assert.match(popupHtml, /class="history-sheet-handle-track"[^>]*aria-hidden="true"><i><\/i>/);
+  assert.match(css, /\.home-view \.history-sheet-handle-track\s*\{[^}]*width:\s*54px;[^}]*height:\s*10px/);
+  assert.match(css, /\.history-sheet-handle\[data-refreshing="true"\] \.history-sheet-handle-track i\s*\{[^}]*transform:\s*translateX\(24px\)/);
+  assert.match(css, /prefers-reduced-motion:\s*reduce[^}]*history-sheet-handle-track i\s*\{\s*transition:\s*none/);
+  assert.match(popupSource, /byId\('home-refresh-button'\)\.setAttribute\('data-refreshing', 'true'\)/);
+  assert.match(popupSource, /if \(state !== 'refreshing'\) byId\('home-refresh-button'\)\.removeAttribute\('data-refreshing'\)/);
   assert.match(popupSource, /byId\('home-refresh-button'\)\.addEventListener\('click',[\s\S]*?void refreshBalances\(\);[\s\S]*?\}\);/);
   assert.doesNotMatch(popupSource, /homeHistorySection\.addEventListener\('(touchstart|touchmove|touchend|touchcancel|wheel)'/);
 });
