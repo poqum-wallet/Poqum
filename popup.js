@@ -144,6 +144,7 @@ let sendFeeEstimateRequestId = 0;
 let receiveCopyResetTimer = null;
 let refreshGeneration = 0;
 let refreshIndicatorGeneration = 0;
+let refreshIndicatorRequestGeneration = 0;
 let btcUsdPrice = 0;
 let bitcoinPriceRequest = null;
 let connectedDappTabId = null;
@@ -798,6 +799,7 @@ function setRefreshIndicator(state, { preserveError = false, showChecking = true
   peek.style.top = refreshIndicatorTop;
   retry.style.top = refreshIndicatorTop;
   home.dataset.refreshState = state;
+  if (state !== 'refreshing') byId('home-refresh-button').removeAttribute('data-refreshing');
   if (state === 'refreshing' && !showChecking) home.dataset.refreshIndicatorSuppressed = 'true';
   else delete home.dataset.refreshIndicatorSuppressed;
   if (state === 'failed') home.dataset.refreshError = 'true';
@@ -1487,9 +1489,10 @@ async function loadLocks({ isCurrent = () => true } = {}) {
 async function refreshBalances({ networkId = activeNetworkId, networkOnly = false, showChecking = true } = {}) {
   const historyNetworkId = networkId;
   const requestId = ++refreshGeneration;
+  const indicatorRequestId = historyNetworkId === activeNetworkId ? ++refreshIndicatorRequestGeneration : null;
   const refreshController = new AbortController();
   const refreshTimeout = setTimeout(() => refreshController.abort(), 20_000);
-  setRefreshIndicator('refreshing', { showChecking });
+  if (indicatorRequestId !== null) setRefreshIndicator('refreshing', { showChecking });
   void refreshBitcoinPrice({ force: true });
   try {
     const lockResult = await sendMessageWithTimeout(
@@ -1703,14 +1706,16 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
     await loadLocks();
     if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
     if (settingsDrawer.classList.contains('is-open') && !byId('drawer-addresses').hidden) renderDrawerAddresses();
-    if (requestId === refreshGeneration && activeNetworkId === historyNetworkId) {
+    if (indicatorRequestId === refreshIndicatorRequestGeneration && activeNetworkId === historyNetworkId) {
       const state = selectedNetworkFailures === 0 ? 'refreshed' : 'failed';
       setRefreshIndicator(state === 'refreshed' && byId('home-view').dataset.refreshIndicatorSuppressed === 'true'
         ? 'idle' : state);
     }
   } catch {
-    if (requestId === refreshGeneration && activeNetworkId === historyNetworkId) {
+    if (indicatorRequestId === refreshIndicatorRequestGeneration && activeNetworkId === historyNetworkId) {
       setRefreshIndicator('failed');
+    }
+    if (requestId === refreshGeneration && activeNetworkId === historyNetworkId) {
       await loadLocks({ isCurrent: () => requestId === refreshGeneration && activeNetworkId === historyNetworkId }).catch(() => {});
     }
   } finally {
@@ -2588,6 +2593,7 @@ byId('visibility-toggle').addEventListener('click', () => {
   renderHistory();
 });
 byId('home-refresh-button').addEventListener('click', () => {
+  byId('home-refresh-button').setAttribute('data-refreshing', 'true');
   const home = byId('home-view');
   if (home.dataset.refreshState === 'refreshing') {
     if (home.dataset.refreshIndicatorSuppressed === 'true') setRefreshIndicator('refreshing');
@@ -2603,7 +2609,9 @@ const updateHistoryScrolledState = () => {
 homeMain.addEventListener('scroll', updateHistoryScrolledState, { passive: true });
 updateHistoryScrolledState();
 byId('home-refresh-retry').addEventListener('click', () => {
-  if (byId('home-view').dataset.refreshState === 'failed') void refreshBalances();
+  if (byId('home-view').dataset.refreshState !== 'failed') return;
+  byId('home-refresh-button').setAttribute('data-refreshing', 'true');
+  void refreshBalances();
 });
 byId('coin-unit').addEventListener('click', () => {
   balanceInSats = !balanceInSats;
@@ -2614,6 +2622,7 @@ byId('coin-unit').addEventListener('click', () => {
 byId('network').addEventListener('change', async () => {
   activeNetworkId = byId('network').value;
   renderDrawerNetwork();
+  refreshIndicatorRequestGeneration += 1;
   setRefreshIndicator('idle');
   await chrome.storage.local.set({ [NETWORK_KEY]: activeNetworkId });
   await loadLocks();
