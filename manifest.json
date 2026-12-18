@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Poqum Wallet",
-  "version": "1.10.0",
+  "version": "1.10.1",
   "description": "Post-Quantum Bitcoin Vaults.",
   "minimum_chrome_version": "122",
   "icons": {
