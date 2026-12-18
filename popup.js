@@ -240,6 +240,43 @@ async function revealUnlockedHome(origin) {
   return true;
 }
 
+async function revealLoadingHome() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    showView('home');
+    return;
+  }
+
+  const body = document.body;
+  const security = byId('security-view');
+  const loading = byId('security-loading');
+  const home = byId('home-view');
+  const loadingRect = loading.getBoundingClientRect();
+  security.hidden = false;
+  home.hidden = false;
+  for (const id of ['receive-view', 'send-view']) byId(id).hidden = true;
+  home.scrollTop = 0;
+  body.classList.add('wallet-startup-transition');
+
+  const animations = [
+    loading.animate([
+      { opacity: 1, transform: 'scale(1)' },
+      { opacity: 0, transform: 'scale(1.05)' },
+    ], { duration: 420, easing: 'ease-out', fill: 'both' }),
+    home.animate([
+      { opacity: 0, transform: 'scale(.99)' },
+      { opacity: 1, transform: 'scale(1)' },
+    ], { duration: 420, delay: 60, easing: 'ease-out', fill: 'both' }),
+  ];
+  await Promise.all(animations.map((animation) => animation.finished.catch(() => {})));
+  security.hidden = true;
+  body.classList.remove('wallet-startup-transition');
+  loading.style.opacity = '';
+  loading.style.transform = '';
+  home.style.opacity = '';
+  home.style.transform = '';
+  animations.forEach((animation) => animation.cancel());
+}
+
 let fingerprintUnlockAvailable = false;
 let unlockPasswordNotice = '';
 let fingerprintLoginBusy = false;
@@ -4094,7 +4131,7 @@ async function initializeWalletContent({ revealFrom = null, isCurrent = () => tr
   } else {
     if (revealFrom) {
       if (!(await revealUnlockedHome(revealFrom))) return;
-    } else showView('home');
+    } else await revealLoadingHome();
     if (!isCurrent()) return;
     showPersistentFingerprintSetup();
     await showDiagnosticsFirstOpenNotice().catch(() => {});
