@@ -25,6 +25,16 @@ await build({
   minify: true,
 });
 
+await build({
+  absWorkingDir: extensionDir,
+  entryPoints: ['src/qrcode-entry.js'],
+  outfile: path.join(extensionDir, 'qrcode.bundle.js'),
+  bundle: true,
+  format: 'iife',
+  platform: 'browser',
+  target: ['chrome122', 'firefox150'],
+});
+
 const chromeDir = path.join(stagingDir, 'chrome');
 const firefoxDir = path.join(stagingDir, 'firefox');
 const sourceDir = path.join(stagingDir, 'source');
@@ -58,9 +68,9 @@ firefoxManifest.sidebar_action = {
 };
 firefoxManifest.browser_specific_settings = {
   gecko: {
-    id: 'id@poqum-wallet.github.io',
+    id: 'poqum-wallet@nick-1979.github.io',
     strict_min_version: '150.0',
-    data_collection_permissions: { required: ['none'], optional: ['technicalAndInteraction'] },
+    data_collection_permissions: { required: ['financialAndPaymentInfo'], optional: ['technicalAndInteraction'] },
   },
 };
 await writeFile(firefoxManifestPath, `${JSON.stringify(firefoxManifest, null, 2)}\n`);

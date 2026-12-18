@@ -19,8 +19,17 @@ The extension supports Bitcoin Mainnet and Testnet 4. Testnet 4 is selected by
 default. Mainnet transactions use real bitcoin; review the network, recipient,
 amount, inputs, and fee before signing or broadcasting.
 
-PQSB vaults are single-use. The current spend flow spends one confirmed funding
-output at a time.
+PQSB vaults are single-use. A spend can combine multiple confirmed funding
+outputs from separate vaults.
+
+### On-chain examples
+
+| Network | Inputs | Outputs | Transaction |
+| --- | ---: | ---: | --- |
+| Mainnet | 2 | 1 | [68486dc474e0f3eb6539d440ad039f999c6dd8cf4face4566f63a92716a302e7](https://mempool.space/tx/68486dc474e0f3eb6539d440ad039f999c6dd8cf4face4566f63a92716a302e7) |
+| Testnet 4 | 6 | 2 | [4cbd330ad784f52b7628e47dabed9409d477e6a557c2022aeb9b1da9649a93fb](https://mempool.space/testnet4/tx/4cbd330ad784f52b7628e47dabed9409d477e6a557c2022aeb9b1da9649a93fb) |
+
+Mainnet transactions use real bitcoin; Testnet 4 coins have no monetary value.
 
 ## Install in Chrome
 
@@ -54,6 +63,28 @@ Run all JavaScript tests with Node's test discovery:
 
 ```sh
 npm test
+```
+
+### Reproduce the Firefox release package
+
+The source archive includes the compiled WebAssembly engine used by the
+release build. With Node.js 26.13.0, npm, and the `zip` command-line utility installed, run:
+
+```sh
+npm ci
+npm run build:release
+```
+
+The Firefox package is written to
+`release-artifacts/poqum-wallet-v<version>-firefox.zip`, using the version in
+`manifest.json`. To rebuild the WebAssembly engine from Rust source first,
+install Rust 1.93.0 and its `wasm32-unknown-unknown` target. Then run:
+
+```sh
+rustup toolchain install 1.93.0
+rustup +1.93.0 target add wasm32-unknown-unknown
+npm run build:wasm
+npm run build:release
 ```
 
 ## Wallet security and backups
