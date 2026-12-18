@@ -50,3 +50,11 @@ test('pull-to-refresh only captures downward gestures at the top of the main scr
   assert.equal(shouldPullToRefreshWithWheel(1, -20), false);
   assert.equal(shouldPullToRefreshWithWheel(0, 20), false);
 });
+
+test('send recipient and amount stages share the same header and network badge styles', () => {
+  assert.doesNotMatch(css, /\.send-view\[data-stage="recipient"\] \.send-flow-topbar\s*\{/);
+  assert.doesNotMatch(css, /\.send-view\[data-stage="recipient"\] \.flow-network\s*\{/);
+  assert.match(cssRule('.send-flow-topbar'), /grid-template-columns:\s*44px minmax\(0, 1fr\) 108px/);
+  assert.match(cssRule('.flow-network'), /height:\s*40px/);
+  assert.match(cssRule('.flow-network'), /font-size:\s*12px/);
+});
