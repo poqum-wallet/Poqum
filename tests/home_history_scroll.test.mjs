@@ -1,14 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import {
-  isMainScrollAtTop,
-  shouldPullToRefreshWithTouch,
-  shouldPullToRefreshWithWheel,
-} from '../src/home-history-scroll.js';
+import { isMainScrollAtTop } from '../src/home-history-scroll.js';
 
 const css = await readFile(new URL('../popup.css', import.meta.url), 'utf8');
 const popupSource = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
+const popupHtml = await readFile(new URL('../popup.html', import.meta.url), 'utf8');
 
 function cssRule(selector) {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -37,18 +34,23 @@ test('home history scrolls over the sticky balance card in the shared main scrol
   assert.match(popupSource, /homeMain\.scrollTop/);
 });
 
-test('pull-to-refresh only captures downward gestures at the top of the main scroller', () => {
+test('balance refresh stays click-triggered on the history handle', () => {
   assert.equal(isMainScrollAtTop(0), true);
   assert.equal(isMainScrollAtTop(-0.5), true);
   assert.equal(isMainScrollAtTop(1), false);
   assert.equal(isMainScrollAtTop(Number.NaN), false);
+  assert.match(popupHtml, /id="home-refresh-button"[^>]*type="button"[^>]*aria-label="Refresh balances"/);
+  assert.match(popupSource, /byId\('home-refresh-button'\)\.addEventListener\('click',[\s\S]*?void refreshBalances\(\);[\s\S]*?\}\);/);
+  assert.doesNotMatch(popupSource, /homeHistorySection\.addEventListener\('(touchstart|touchmove|touchend|touchcancel|wheel)'/);
+});
 
-  assert.equal(shouldPullToRefreshWithTouch(0, 20), true);
-  assert.equal(shouldPullToRefreshWithTouch(1, 20), false);
-  assert.equal(shouldPullToRefreshWithTouch(0, -20), false);
-  assert.equal(shouldPullToRefreshWithWheel(0, -20), true);
-  assert.equal(shouldPullToRefreshWithWheel(1, -20), false);
-  assert.equal(shouldPullToRefreshWithWheel(0, 20), false);
+test('balance checking row hides while history scrolls over the balance card', () => {
+  assert.match(popupSource, /homeMain\.addEventListener\('scroll', updateHistoryScrolledState, \{ passive: true \}\)/);
+  assert.match(popupSource, /homeScrollView\.dataset\.historyScrolled = String\(!isMainScrollAtTop\(homeMain\.scrollTop\)\)/);
+  assert.match(css, /#home-view\[data-history-scrolled="true"\] #home-refresh-peek\s*\{[^}]*opacity:\s*0;[^}]*visibility:\s*hidden;/);
+  assert.match(css, /\[data-refresh-state="refreshing"\]:not\(\[data-refresh-indicator-suppressed="true"\]\):not\(\[data-history-scrolled="true"\]\) \.history-section/);
+  assert.match(css, /\[data-refresh-state="refreshed"\]:not\(\[data-history-scrolled="true"\]\) \.history-section/);
+  assert.match(css, /\[data-refresh-state="failed"\]:not\(\[data-history-scrolled="true"\]\) \.history-section/);
 });
 
 test('send recipient and amount stages share the same header and network badge styles', () => {

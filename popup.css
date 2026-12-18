@@ -309,14 +309,14 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 .home-view .pending-detail strong, .home-view .pending-caption { font-size: 12px; }
 .home-refresh-peek { position: absolute; z-index: 3; top: 184px; right: 0; left: 0; height: 40px; padding: 0; display: flex; align-items: center; justify-content: center; gap: 10px; border: 0; color: #a9a7d6; background: transparent; font: inherit; opacity: 1; pointer-events: none; transition: opacity .2s ease; }
 .home-refresh-peek[hidden] { display: none; }
+#home-view[data-history-scrolled="true"] #home-refresh-peek { opacity: 0; visibility: hidden; }
 .home-refresh-peek svg { width: 46px; height: 22px; transform-origin: center; }
 #home-view[data-refresh-state="refreshing"] .home-refresh-peek svg { animation: home-refresh-blink 1.1s infinite; }
-#home-view[data-refresh-state="pulling"][data-refresh-pull-ready="true"] .home-refresh-peek svg { animation: home-refresh-blink 1.1s infinite; }
 #home-view[data-refresh-state="failed"] .home-refresh-peek { color: #f4768a; pointer-events: auto; cursor: pointer; }
 #home-refresh-retry { appearance: none; }
-#home-view[data-refresh-state="refreshing"]:not([data-refresh-indicator-suppressed="true"]) .history-section,
-#home-view[data-refresh-state="refreshed"] .history-section,
-#home-view[data-refresh-state="failed"] .history-section { transform: translateY(40px); }
+#home-view[data-refresh-state="refreshing"]:not([data-refresh-indicator-suppressed="true"]):not([data-history-scrolled="true"]) .history-section,
+#home-view[data-refresh-state="refreshed"]:not([data-history-scrolled="true"]) .history-section,
+#home-view[data-refresh-state="failed"]:not([data-history-scrolled="true"]) .history-section { transform: translateY(40px); }
 @keyframes home-refresh-blink { 0%,86%,100% { transform: scaleY(1); } 92% { transform: scaleY(.1); } }
 .home-view .history-section { min-height: 0; flex: 0 0 auto; margin: 14px -16px 0; padding: 6px 16px 16px; overflow: visible; border-top: 1px solid #1d1b30; border-radius: 24px 24px 0 0; background: #0c0b15; box-shadow: 0 -12px 28px rgba(0,0,0,.5); transition: transform .45s cubic-bezier(.34,1.56,.64,1); }
 .home-view .history-sheet-handle { width: 100%; height: 22px; flex: 0 0 22px; margin: 0 auto 6px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 0; background: transparent; cursor: pointer; }
