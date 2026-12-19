@@ -791,10 +791,10 @@ function showBalanceStatus(message, success = false) {
 }
 function setRefreshIndicator(state, { preserveError = false, showChecking = true } = {}) {
   const indicatorGeneration = ++refreshIndicatorGeneration;
-  const dot = byId('drawer-network-dot');
-  if (dot) {
-    dot.classList.toggle('is-refreshing', state === 'refreshing');
-    dot.classList.toggle('is-refreshed', state === 'refreshed');
+  const icon = byId('drawer-network-icon');
+  if (icon) {
+    icon.classList.toggle('is-refreshing', state === 'refreshing');
+    icon.classList.toggle('is-refreshed', state === 'refreshed');
   }
   const home = byId('home-view');
   const peek = byId('home-refresh-peek');
@@ -2745,14 +2745,20 @@ byId('switch-side-panel').addEventListener('click', async () => {
     showBalanceStatus('Side panel is unavailable in this version of Chrome.');
     return;
   }
+  let sidePanelModeApplied = false;
   try {
-    const response = await sendMessage({ type: 'pqsb:set-display-mode', mode: 'sidepanel' });
-    if (!response?.ok) throw new Error(response?.error || 'Could not set side panel mode.');
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab?.windowId) throw new Error('Could not find the active browser window.');
+    const response = await sendMessage({ type: 'pqsb:set-display-mode', mode: 'sidepanel' });
+    if (!response?.ok) throw new Error(response?.error || 'Could not set side panel mode.');
+    sidePanelModeApplied = true;
     await chrome.sidePanel.open({ windowId: tab.windowId });
   } catch (error) {
     console.error('Could not open the Poqum Wallet side panel.', error);
+    if (sidePanelModeApplied) {
+      try { await sendMessage({ type: 'pqsb:set-display-mode', mode: 'popup' }); }
+      catch (rollbackError) { console.error('Could not restore popup mode after the side panel failed to open.', rollbackError); }
+    }
     showBalanceStatus('Could not open the side panel. Try again from a regular browser tab.');
   }
 });

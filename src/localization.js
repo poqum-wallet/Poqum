@@ -19,6 +19,7 @@ let activeLocale = 'en';
 let mutationObserver;
 let localeRequestSequence = 0;
 let localeCommitQueue = Promise.resolve();
+let supersededLocaleWrite = null;
 
 function interpolate(template, values) {
   return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, key) => String(values[key] ?? `{${key}}`));
@@ -137,8 +138,17 @@ export async function initializeLocalization({ document = globalThis.document, s
         messages = await loadMessages(locale, runtime);
       } catch (error) {
         if (request === localeRequestSequence) {
-          const rollback = localeCommitQueue.then(async () => {
-            if (request === localeRequestSequence) await storage?.set({ [LANGUAGE_KEY]: activeLocale });
+          const rollback = localeCommitQueue.catch(() => {}).then(async () => {
+            if (request !== localeRequestSequence) return;
+            const staleWrite = supersededLocaleWrite;
+            if (!staleWrite || staleWrite.request >= request || !storage?.get || !storage?.set) return;
+            const current = await storage.get(LANGUAGE_KEY);
+            if (current?.[LANGUAGE_KEY] !== staleWrite.locale) {
+              if (supersededLocaleWrite === staleWrite) supersededLocaleWrite = null;
+              return;
+            }
+            await storage.set({ [LANGUAGE_KEY]: staleWrite.restoreLocale });
+            if (supersededLocaleWrite === staleWrite) supersededLocaleWrite = null;
           });
           localeCommitQueue = rollback.catch(() => {});
           await rollback;
@@ -148,9 +158,13 @@ export async function initializeLocalization({ document = globalThis.document, s
       const commit = localeCommitQueue.then(async () => {
         if (request !== localeRequestSequence) return false;
         await storage?.set({ [LANGUAGE_KEY]: locale });
-        if (request !== localeRequestSequence) return false;
+        if (request !== localeRequestSequence) {
+          if (storage?.get && storage?.set) supersededLocaleWrite = { locale, restoreLocale: activeLocale, request };
+          return false;
+        }
         activeLocale = locale;
         activeMessages = messages;
+        supersededLocaleWrite = null;
         document.documentElement.lang = locale;
         localizeSubtree(document, true);
         return true;

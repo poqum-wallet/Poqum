@@ -8,7 +8,7 @@ import { createDappConnectionWriteQueue } from './dapp-connection-queue.js';
 import { signedDappPaymentCommitmentState } from './dapp-payment-commitment-state.js';
 import { bindPendingDappConnection, isActivePendingDappRequest, isPendingDappRequestForConnection, matchesPendingDappConnectionCancellation } from './dapp-pending-state.js';
 import { DERIVATION_VERSION, deriveVaultEntropy, keyringFormat, normalizeRecoveryPhrase, seedFromRecoveryPhrase, signIdentityMessage } from './keyring.js';
-import { applyWalletDisplayMode, WALLET_DISPLAY_MODE_KEY } from './display-mode.js';
+import { applyWalletDisplayMode, createDisplayModeQueue, WALLET_DISPLAY_MODE_KEY } from './display-mode.js';
 
 let corePromise;
 let lockWriteQueue = Promise.resolve();
@@ -81,14 +81,17 @@ const pendingDappMaps = {
   payment: pendingDappPayments,
 };
 
-async function setWalletDisplayMode(mode) {
-  await walletDisplayModeReady;
-  await applyWalletDisplayMode(mode, {
-    storage: chrome.storage.local,
-    action: chrome.action,
-    sidePanel: chrome.sidePanel,
+const enqueueDisplayModeChange = createDisplayModeQueue();
+function setWalletDisplayMode(mode) {
+  return enqueueDisplayModeChange(async () => {
+    await walletDisplayModeReady;
+    await applyWalletDisplayMode(mode, {
+      storage: chrome.storage.local,
+      action: chrome.action,
+      sidePanel: chrome.sidePanel,
+    });
+    return { mode };
   });
-  return { mode };
 }
 
 let walletDisplayModeReady = Promise.resolve();
@@ -99,6 +102,10 @@ if (chrome.sidePanel && chrome.action?.setPopup) {
       storage: chrome.storage.local,
       action: chrome.action,
       sidePanel: chrome.sidePanel,
+      previousMode: 'popup',
+    }).catch(async (error) => {
+      if (mode === 'sidepanel') await chrome.storage.local.set({ [WALLET_DISPLAY_MODE_KEY]: 'popup' }).catch(() => {});
+      throw error;
     });
   }).catch((error) => {
     console.warn('Could not restore the wallet display mode.', error);

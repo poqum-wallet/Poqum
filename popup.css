@@ -836,6 +836,8 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 .drawer-network-row>svg{width:16px;height:16px;fill:none;stroke:#8a8ca6;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .drawer-network-coin-icon{width:24px;height:24px;flex:none;display:block;border-radius:50%;overflow:hidden}
 .drawer-network-coin-icon img{display:block;width:100%;height:100%}
+.drawer-network-coin-icon.is-refreshing{animation:network-dot-pulse 1.8s ease-in-out infinite}
+.drawer-network-coin-icon.is-refreshed{animation:none}
 .drawer-network-coin-icon.testnet4-icon img{filter:grayscale(1) brightness(.88)}
 .network-sheet-dot{width:10px;height:10px;flex:none;border-radius:50%}
 .network-sheet-option.mainnet-option .network-sheet-dot{background:#f2b84b;box-shadow:0 0 9px #f2b84b55}

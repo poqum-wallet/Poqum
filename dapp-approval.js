@@ -1,3 +1,6 @@
+import { initializeLocalization } from './src/localization.js';
+
+const localization = await initializeLocalization();
 const byId = (id) => document.getElementById(id);
 const requestId = new URLSearchParams(location.search).get('request');
 const requestType = new URLSearchParams(location.search).get('type') === 'message' ? 'message' : 'connect';
@@ -123,6 +126,3 @@ loadRequest().catch((error) => {
   showError(error instanceof Error ? error.message : 'Could not load this connection request.');
   byId('approve').disabled = true;
 });
-import { initializeLocalization } from './src/localization.js';
-
-const localization = await initializeLocalization();

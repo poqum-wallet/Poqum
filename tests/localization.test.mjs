@@ -195,10 +195,15 @@ test('dApp host prompts and payment cancellation are translated with the host pr
   }
   const approval = await readFile(new URL('../dapp-approval.js', import.meta.url), 'utf8');
   const payment = await readFile(new URL('../dapp-payment.js', import.meta.url), 'utf8');
+  const approvalHtml = await readFile(new URL('../dapp-approval.html', import.meta.url), 'utf8');
+  const paymentHtml = await readFile(new URL('../dapp-payment.html', import.meta.url), 'utf8');
   assert.match(approval, /localization\.t\('\{site\} wants to connect to your wallet\.'/);
   assert.match(approval, /localization\.t\('\{site\} asks you to sign a message to prove it’s you\.'/);
   assert.match(payment, /localization\.t\('\{site\} asks you to sign a payment\.'/);
   assert.match(payment, /localization\.t\('Cancelling…'\)/);
+  assert.match(approvalHtml, /id="message-text"[^>]*data-no-localize/);
+  assert.match(paymentHtml, /id="recipient"[^>]*data-no-localize/);
+  assert.ok(approval.indexOf('await initializeLocalization()') < approval.indexOf('loadRequest().catch('), 'localization must initialize before loading a signed-message request');
 });
 
 test('reported recipient, receive, fee, and spendable-balance messages are localized', async () => {
@@ -392,6 +397,7 @@ test('a failed newer locale load rolls back an older in-flight storage write', a
   const root = { nodeType: 1, lang: '', closest: () => null };
   const document = { nodeType: 9, documentElement: root, createTreeWalker: () => ({ nextNode: () => false }) };
   const writes = [];
+  let storedLocale = 'en';
   let releaseFrench;
   try {
     globalThis.Node = { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_NODE: 9 };
@@ -405,11 +411,12 @@ test('a failed newer locale load rolls back an older in-flight storage write', a
     const localization = await initializeLocalization({
       document,
       storage: {
-        get: async () => ({ [LANGUAGE_KEY]: 'en' }),
+        get: async () => ({ [LANGUAGE_KEY]: storedLocale }),
         set: async (value) => {
           const locale = value[LANGUAGE_KEY];
           writes.push(locale);
           if (locale === 'fr') await new Promise((resolve) => { releaseFrench = resolve; });
+          storedLocale = locale;
         },
       },
       runtime: { getURL: (path) => path },
@@ -424,6 +431,43 @@ test('a failed newer locale load rolls back an older in-flight storage write', a
     assert.match((await japanese).message, /Japanese catalog unavailable/);
     assert.deepEqual(writes, ['fr', 'en']);
     assert.equal(localization.locale(), 'en');
+  } finally {
+    for (const [key, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  }
+});
+
+test('a failed locale load in another surface preserves the newer shared preference', async () => {
+  const descriptors = new Map(['Node', 'NodeFilter', 'MutationObserver', 'fetch'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  const makeDocument = () => {
+    const root = { nodeType: 1, lang: '', closest: () => null };
+    return { nodeType: 9, documentElement: root, createTreeWalker: () => ({ nextNode: () => false }) };
+  };
+  let storedLocale = 'en';
+  try {
+    globalThis.Node = { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_NODE: 9 };
+    globalThis.NodeFilter = { SHOW_ELEMENT: 1, SHOW_TEXT: 4 };
+    globalThis.MutationObserver = class { observe() {} disconnect() {} };
+    globalThis.fetch = async (url) => {
+      const locale = String(url).match(/language\/(.+)\.json/)?.[1];
+      if (locale === 'ja') throw new Error('Japanese catalog unavailable');
+      return { ok: true, json: async () => ({ locale }) };
+    };
+    const storage = {
+      get: async () => ({ [LANGUAGE_KEY]: storedLocale }),
+      set: async (value) => { storedLocale = value[LANGUAGE_KEY]; },
+    };
+    const first = await initializeLocalization({ document: makeDocument(), storage, runtime: { getURL: (path) => path } });
+    const secondModule = await import('../src/localization.js?other-wallet-surface');
+    const second = await secondModule.initializeLocalization({ document: makeDocument(), storage, runtime: { getURL: (path) => path } });
+
+    assert.equal(await first.setLocale('fr'), true);
+    assert.equal(storedLocale, 'fr');
+    await assert.rejects(second.setLocale('ja'), /Japanese catalog unavailable/);
+    assert.equal(second.locale(), 'en');
+    assert.equal(storedLocale, 'fr');
   } finally {
     for (const [key, descriptor] of descriptors) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);

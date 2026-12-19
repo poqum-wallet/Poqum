@@ -29,6 +29,11 @@ test('network menu row shows a smaller Bitcoin icon for the active network', () 
   assert.match(js, /icon\.classList\.toggle\('testnet4-icon', activeNetworkId === 'testnet4'\)/);
 });
 
+test('balance refresh updates the active network icon in the drawer', () => {
+  assert.match(js, /const icon = byId\('drawer-network-icon'\);[\s\S]*?icon\.classList\.toggle\('is-refreshing'/);
+  assert.match(css, /\.drawer-network-coin-icon\.is-refreshing\{animation:network-dot-pulse 1\.8s ease-in-out infinite\}/);
+});
+
 test('network dots use yellow for Mainnet and gray for Testnet 4 across wallet surfaces', () => {
   assert.match(css, /\.balance-network-pill\[data-network="mainnet"\] i \{ background: #f2b84b; \}/);
   assert.match(css, /\.balance-network-pill\[data-network="testnet4"\] i \{ background: #8c8c8c; \}/);
