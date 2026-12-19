@@ -92,6 +92,8 @@
   "Couldn’t update · tap to retry": "Не удалось обновить · нажмите, чтобы повторить",
   "Recent transactions": "Последние транзакции",
   "No transactions yet": "Транзакций пока нет",
+  "Get free test coins from the Testnet 4 faucet and they will show up here.": "Получите бесплатные тестовые монеты в кране Testnet 4 — они появятся здесь.",
+  "Your Bitcoin transactions will show up here.": "Здесь будут отображаться ваши транзакции Bitcoin.",
   "Get testnet coins": "Получить тестовые монеты",
   "Diagnostics are on": "Диагностика включена",
   "Poqum sends error reports and masked usage data to help us fix bugs. You can turn this off anytime.": "Poqum отправляет отчёты об ошибках и обезличенные данные, чтобы помочь исправлять ошибки. Это можно отключить в любое время.",

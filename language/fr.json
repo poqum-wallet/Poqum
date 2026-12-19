@@ -92,6 +92,8 @@
   "Couldn’t update · tap to retry": "Échec de la mise à jour · réessayer",
   "Recent transactions": "Transactions récentes",
   "No transactions yet": "Aucune transaction pour le moment",
+  "Get free test coins from the Testnet 4 faucet and they will show up here.": "Obtenez des bitcoins de test gratuits via le robinet Testnet 4 ; ils apparaîtront ici.",
+  "Your Bitcoin transactions will show up here.": "Vos transactions Bitcoin apparaîtront ici.",
   "Get testnet coins": "Obtenir des bitcoins de test",
   "Diagnostics are on": "Les diagnostics sont activés",
   "Poqum sends error reports and masked usage data to help us fix bugs. You can turn this off anytime.": "Poqum envoie des rapports d’erreur et des données d’utilisation masquées pour nous aider à corriger les problèmes. Vous pouvez désactiver cette option à tout moment.",

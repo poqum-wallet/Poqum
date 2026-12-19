@@ -92,6 +92,8 @@
   "Couldn’t update · tap to retry": "更新できませんでした · タップして再試行",
   "Recent transactions": "最近の取引",
   "No transactions yet": "取引はまだありません",
+  "Get free test coins from the Testnet 4 faucet and they will show up here.": "Testnet 4のフォーセットで無料のテスト用コインを受け取ると、ここに表示されます。",
+  "Your Bitcoin transactions will show up here.": "Bitcoinの取引はここに表示されます。",
   "Get testnet coins": "テスト用コインを取得",
   "Diagnostics are on": "診断データは有効です",
   "Poqum sends error reports and masked usage data to help us fix bugs. You can turn this off anytime.": "不具合の修正に役立てるため、Poqumはエラーレポートと匿名化された利用データを送信します。いつでもオフにできます。",

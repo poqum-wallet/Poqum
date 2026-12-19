@@ -164,6 +164,20 @@ test('restore completion title, copy, and import steps are localized', async () 
   assert.match(onboarding, /localization\.t\(importFlow\s*\?[\s\S]*Your wallet is restored with your recovered keys and saved vaults/);
 });
 
+test('empty transaction history copy follows the selected network language', async () => {
+  const messages = [
+    'Get free test coins from the Testnet 4 faucet and they will show up here.',
+    'Your Bitcoin transactions will show up here.',
+  ];
+  for (const locale of SUPPORTED_LOCALES.filter((item) => item !== 'en')) {
+    const catalog = await readLocale(locale);
+    for (const message of messages) assert.ok(catalog[message], `${locale} is missing: ${message}`);
+  }
+  const popup = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
+  assert.match(popup, /localization\.t\('Get free test coins from the Testnet 4 faucet and they will show up here\.'\)/);
+  assert.match(popup, /localization\.t\('Your Bitcoin transactions will show up here\.'\)/);
+});
+
 test('reported recipient, receive, fee, and spendable-balance messages are localized', async () => {
   const messages = [
     'Clear',

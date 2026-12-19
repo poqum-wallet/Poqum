@@ -92,6 +92,8 @@
   "Couldn’t update · tap to retry": "無法更新 · 點選以重試",
   "Recent transactions": "最近交易",
   "No transactions yet": "目前沒有交易",
+  "Get free test coins from the Testnet 4 faucet and they will show up here.": "請從 Testnet 4 水龍頭領取免費測試幣，領取後會顯示在這裡。",
+  "Your Bitcoin transactions will show up here.": "您的 Bitcoin 交易會顯示在這裡。",
   "Get testnet coins": "取得測試網代幣",
   "Diagnostics are on": "診斷資料已開啟",
   "Poqum sends error reports and masked usage data to help us fix bugs. You can turn this off anytime.": "Poqum 會傳送錯誤報告和經遮蔽的使用資料，協助修正問題。您可隨時關閉。",

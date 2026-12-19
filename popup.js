@@ -1108,8 +1108,8 @@ function renderHistory() {
   const hasPendingActivity = visibleActivity.some((tx) => !tx.confirmed);
   byId('history-empty').hidden = visibleActivity.length > 0 || pendingBalance !== 0;
   byId('history-empty-copy').textContent = activeNetworkId === 'testnet4'
-    ? 'Get free test coins from the Testnet 4 faucet and they will show up here.'
-    : 'Your Bitcoin transactions will show up here.';
+    ? localization.t('Get free test coins from the Testnet 4 faucet and they will show up here.')
+    : localization.t('Your Bitcoin transactions will show up here.');
   byId('history-empty-faucet').hidden = activeNetworkId !== 'testnet4';
   if (pendingBalance !== 0 && !hasPendingActivity) {
     const item = document.createElement('button');
