@@ -104,7 +104,7 @@ const balanceProviderBases = [apiBases, esploraApiBases];
 const balanceProviderNames = ['Mempool.space', 'Blockstream Esplora'];
 const networkNames = { mainnet: 'Bitcoin Mainnet', testnet4: 'Testnet 4' };
 const byId = (id) => document.getElementById(id);
-byId('menu-version').textContent = `Version ${chrome.runtime.getManifest().version}`;
+byId('help-about-version').textContent = `Version ${chrome.runtime.getManifest().version}`;
 const homeRefreshPositionObserver = observeBalanceCardForRefreshPosition(
   byId('balance-card'),
   [byId('home-refresh-peek'), byId('home-refresh-retry')],
@@ -2714,6 +2714,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   }
 });
 byId('open-settings-page').addEventListener('click', () => showDrawerPage('settings'));
+byId('open-help-about-page').addEventListener('click', () => showDrawerPage('help-about'));
 byId('open-addresses-page').addEventListener('click', () => {
   showDrawerPage('addresses');
   loadLocks().then(renderDrawerAddresses).catch((error) => {
@@ -3496,7 +3497,7 @@ let drawerAddressFilter = 'all';
 let drawerBackupBlob = null;
 
 function showDrawerPage(page) {
-  const views = { home: 'settings-menu-home', addresses: 'drawer-addresses', backup: 'drawer-backup', settings: 'drawer-settings' };
+  const views = { home: 'settings-menu-home', addresses: 'drawer-addresses', backup: 'drawer-backup', settings: 'drawer-settings', 'help-about': 'drawer-help-about' };
   for (const [name, id] of Object.entries(views)) byId(id).hidden = name !== page;
   byId('drawer-close').hidden = page !== 'home';
   if (page === 'settings') { loadDrawerLevel(); loadDrawerAutoLock(); loadDrawerFingerprint().catch(() => {}); loadDrawerDiagnostics().catch(() => {}); }
