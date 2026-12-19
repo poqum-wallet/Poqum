@@ -178,6 +178,29 @@ test('empty transaction history copy follows the selected network language', asy
   assert.match(popup, /localization\.t\('Your Bitcoin transactions will show up here\.'\)/);
 });
 
+test('dApp host prompts and payment cancellation are translated with the host preserved', async () => {
+  const messages = [
+    '{site} wants to connect to your wallet.',
+    '{site} asks you to sign a message to prove it’s you.',
+    '{site} asks you to sign a payment.',
+    'Cancelling…',
+  ];
+  for (const locale of SUPPORTED_LOCALES.filter((item) => item !== 'en')) {
+    const catalog = await readLocale(locale);
+    for (const message of messages) assert.ok(catalog[message], `${locale} is missing: ${message}`);
+    for (const message of messages.slice(0, 3)) {
+      assert.notEqual(translateMessage(message, catalog, { site: '127.0.0.1:8000' }), message, `${locale} did not translate: ${message}`);
+      assert.match(translateMessage(message, catalog, { site: '127.0.0.1:8000' }), /127\.0\.0\.1:8000/);
+    }
+  }
+  const approval = await readFile(new URL('../dapp-approval.js', import.meta.url), 'utf8');
+  const payment = await readFile(new URL('../dapp-payment.js', import.meta.url), 'utf8');
+  assert.match(approval, /localization\.t\('\{site\} wants to connect to your wallet\.'/);
+  assert.match(approval, /localization\.t\('\{site\} asks you to sign a message to prove it’s you\.'/);
+  assert.match(payment, /localization\.t\('\{site\} asks you to sign a payment\.'/);
+  assert.match(payment, /localization\.t\('Cancelling…'\)/);
+});
+
 test('reported recipient, receive, fee, and spendable-balance messages are localized', async () => {
   const messages = [
     'Clear',

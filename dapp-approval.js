@@ -28,8 +28,8 @@ async function loadRequest() {
   byId('site-url').textContent = details.origin;
   byId('site-identity').title = details.origin;
   byId('site-intro').textContent = isMessage
-    ? `${siteName} asks you to sign a message to prove it’s you.`
-    : `${siteName} wants to connect to your wallet.`;
+    ? localization.t('{site} asks you to sign a message to prove it’s you.', { site: siteName })
+    : localization.t('{site} wants to connect to your wallet.', { site: siteName });
   document.title = `${isMessage ? 'Sign message for' : 'Connect'} ${siteName} · Poqum`;
   const state = await send({ type: 'pqsb:wallet-state' });
   byId('network-indicator').hidden = !state.unlocked;
