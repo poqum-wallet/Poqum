@@ -834,11 +834,11 @@ function setRefreshIndicator(state, { preserveError = false, showChecking = true
 }
 function renderDrawerNetwork() {
   const label = byId('drawer-network-label');
-  const dot = byId('drawer-network-dot');
-  if (!label || !dot) return;
+  const icon = byId('drawer-network-icon');
+  if (!label || !icon) return;
   label.textContent = activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4';
-  dot.classList.toggle('mainnet-dot', activeNetworkId === 'mainnet');
-  dot.classList.toggle('testnet4-dot', activeNetworkId === 'testnet4');
+  icon.classList.toggle('mainnet-icon', activeNetworkId === 'mainnet');
+  icon.classList.toggle('testnet4-icon', activeNetworkId === 'testnet4');
   document.querySelectorAll('[data-network-option]').forEach((option) => {
     const selected = option.dataset.networkOption === activeNetworkId;
     option.classList.toggle('is-selected', selected);

@@ -94,7 +94,7 @@
         <section class="drawer-network-section" aria-labelledby="drawer-network-heading">
           <div id="drawer-network-heading" class="drawer-network-heading">Network</div>
           <button id="drawer-network-open" class="drawer-network-row" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="network-sheet">
-            <i id="drawer-network-dot" class="drawer-network-dot testnet4-dot" aria-hidden="true"></i><strong id="drawer-network-label">Testnet 4</strong><span>Change</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+            <span id="drawer-network-icon" class="drawer-network-coin-icon testnet4-icon" aria-hidden="true"><img src="icons/bitcoin.svg" alt=""></span><strong id="drawer-network-label">Testnet 4</strong><span>Change</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
           </button>
         </section>
         <div class="settings-menu-divider drawer-network-divider"></div>
@@ -208,10 +208,10 @@
           <h2 id="network-sheet-title">Select network</h2>
           <div class="network-sheet-options" role="radiogroup" aria-label="Bitcoin network">
             <button type="button" class="network-sheet-option mainnet-option" role="radio" aria-checked="false" data-network-option="mainnet">
-              <i class="network-sheet-dot" aria-hidden="true"></i><span><strong>Mainnet</strong><small>Live network. Real bitcoin.</small></span><i class="network-sheet-radio" aria-hidden="true"></i>
+              <span class="network-sheet-coin-icon" aria-hidden="true"><img src="icons/bitcoin.svg" alt=""></span><span><strong>Mainnet</strong><small>Live network. Real bitcoin.</small></span><i class="network-sheet-radio" aria-hidden="true"></i>
             </button>
             <button type="button" class="network-sheet-option testnet4-option" role="radio" aria-checked="true" data-network-option="testnet4">
-              <i class="network-sheet-dot" aria-hidden="true"></i><span><strong>Testnet 4</strong><small>Test coins with no real value.</small></span><i class="network-sheet-radio" aria-hidden="true"></i>
+              <span class="network-sheet-coin-icon" aria-hidden="true"><img src="icons/bitcoin.svg" alt=""></span><span><strong>Testnet 4</strong><small>Test coins with no real value.</small></span><i class="network-sheet-radio" aria-hidden="true"></i>
             </button>
           </div>
         </section>

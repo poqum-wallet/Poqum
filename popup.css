@@ -132,10 +132,10 @@ html.sidepanel .security-dialog { left: 0; width: min(380px, 100vw); transform: 
 .dapp-disconnect-button { min-height: 36px; margin-top: 2px; padding: 0 10px; border: 1px solid #423044; border-radius: 9px; background: #21151e; color: #fb7185; font: inherit; font-size: 12px; font-weight: 650; text-align: left; cursor: pointer; }
 .dapp-disconnect-button:hover { border-color: #70404b; background: #2a1922; }
 .topbar-icon-button { width: 40px; height: 40px; border: 1px solid #26243a; border-radius: 12px; color: #c9c7e3; background: #141320; }
-.network-dot { position: static; width: 8px; height: 8px; flex: none; border-radius: 50%; background: #fbbf24; box-shadow: 0 0 8px #fbbf244d; pointer-events: none; }
-.network-dot.is-refreshing, .drawer-network-dot.is-refreshing { animation: network-dot-pulse 1.8s ease-in-out infinite; }
-.network-dot.is-refreshed, .drawer-network-dot.is-refreshed { animation: none; }
-@keyframes network-dot-pulse { 50% { opacity: .68; box-shadow: 0 0 5px #fbbf2438; } }
+.network-dot { position: static; width: 8px; height: 8px; flex: none; border-radius: 50%; background: #8c8c8c; box-shadow: 0 0 8px #8c8c8c4d; pointer-events: none; }
+.network-dot.is-refreshing { animation: network-dot-pulse 1.8s ease-in-out infinite; }
+.network-dot.is-refreshed { animation: none; }
+@keyframes network-dot-pulse { 50% { opacity: .68; box-shadow: 0 0 5px #8c8c8c38; } }
 .field-select { appearance: none; -webkit-appearance: none; border: 1px solid #ffffff14; color: #f4f3ff; background-color: #15142a; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m2 4 4 4 4-4' fill='none' stroke='%238b89a6' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 11px center; transition: border-color .15s ease, background-color .15s ease; }
 .field-select:hover { border-color: #575575; background-color: #1c1b34; }
 @media (max-width: 360px) {
@@ -157,8 +157,9 @@ main::-webkit-scrollbar { display: none; }
 .balance-label { color: #8b89a6; font-size: 11px; font-weight: 600; letter-spacing: .12em; }
 .balance-network-pill { height: 24px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid; border-radius: 999px; font-size: 12px; font-weight: 600; }
 .balance-network-pill i { width: 6px; height: 6px; flex: none; border-radius: 50%; }
-.balance-network-pill[data-network="testnet4"] { color: #f2b84b; border-color: rgba(251,191,36,.35); background: rgba(251,191,36,.10); }
-.balance-network-pill[data-network="testnet4"] i { background: #f2b84b; }
+.balance-network-pill[data-network="testnet4"] { color: #c4c4ca; border-color: transparent; background: rgba(140,140,140,.10); }
+.balance-network-pill[data-network="mainnet"] i { background: #f2b84b; }
+.balance-network-pill[data-network="testnet4"] i { background: #8c8c8c; }
 .balance-tools { display: flex; align-items: center; gap: 6px; }
 .icon-button { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid #ffffff14; border-radius: 10px; color: #c9c7e3; background: #ffffff0f; }
 .icon-button.topbar-icon-button { width: 40px; height: 40px; }
@@ -293,7 +294,7 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 .home-view .balance-card:has(.balance-progress:not([hidden])) { height: auto; }
 .home-view .balance-top { height: 24px; flex: 0 0 24px; }
 .home-view .balance-label { color: #8a8ca6; font: 500 11px/14px "JetBrains Mono", ui-monospace, monospace; letter-spacing: .14em; }
-.home-view .balance-network-pill { height: 24px; padding: 0 10px; gap: 6px; border-color: rgba(251,191,36,.35); color: #f2b84b; background: rgba(251,191,36,.10); font-size: 12px; }
+.home-view .balance-network-pill { height: 24px; padding: 0 10px; gap: 6px; border-color: transparent; color: #c4c4ca; background: rgba(140,140,140,.10); font-size: 12px; }
 .home-view .balance-amount { height: 64px; flex: 0 0 64px; margin-top: 4px; gap: 0; }
 .home-view .balance-card h1 { height: 42px; gap: 8px; color: #f1efe9; font-size: 34px; font-weight: 700; letter-spacing: -.025em; line-height: 42px; }
 .home-view .balance-unit-toggle { color: #8a8ca6; font-size: 14px; }
@@ -412,8 +413,11 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 #send-back[hidden] { display: grid !important; visibility: hidden; }
 .flow-back svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .flow-network { height: 40px; padding: 0 10px; display: flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid #23233a; border-radius: 13px; color: #c9cae0; background: #14141f; font-size: 12px; white-space: nowrap; }
-.flow-network i { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: #f5b83d; }
-.receive-view .flow-network[data-network="mainnet"] i { background: #34d399; }
+.flow-network i { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: #8c8c8c; }
+.receive-view .flow-network[data-network="mainnet"] i,
+.send-view[data-network="mainnet"] .flow-network i { background: #f2b84b; }
+.receive-view .flow-network[data-network="testnet4"] i,
+.send-view[data-network="testnet4"] .flow-network i { background: #8c8c8c; }
 .receive-heading { margin-top: 2px; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
 .receive-heading h2 { margin: 0; color: #f4f4fb; font-size: 21px; font-weight: 700; }
 .receive-heading p { margin: 0; color: #8d8fa8; font-size: 13px; }
@@ -758,8 +762,9 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 .dapp-payment-origin strong { overflow: hidden; color: #f4f3ff; font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .dapp-payment-origin code { overflow: hidden; color: #8d8fa8; font: 10px/1.35 'JetBrains Mono', ui-monospace, monospace; text-overflow: ellipsis; white-space: nowrap; }
 .dapp-payment-network { height: 30px; flex: 0 0 auto; padding: 0 10px; display: inline-flex; align-items: center; gap: 7px; border: 1px solid #302e48; border-radius: 999px; color: #c9c7e3; background: #141320; font-size: 11px; }
-.dapp-payment-network i { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: #34d399; }
-.dapp-payment-header[data-network="testnet4"] .dapp-payment-network i { background: #fbbf24; }
+.dapp-payment-network i { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: #8c8c8c; }
+.dapp-payment-header[data-network="mainnet"] .dapp-payment-network i { background: #f2b84b; }
+.dapp-payment-header[data-network="testnet4"] .dapp-payment-network i { background: #8c8c8c; }
 #send-view[data-dapp-payment="true"] .dapp-payment-context { padding: 0; display: flex; flex: 0 0 auto; flex-direction: column; gap: 5px; border: 0; border-radius: 0; background: transparent; }
 #send-view[data-dapp-payment="true"] .dapp-payment-context > span { align-self: flex-start; padding: 4px 9px; border-radius: 999px; color: #f5b83d; background: #f5b83d22; font-size: 9px; }
 #send-view[data-dapp-payment="true"] .dapp-payment-context > strong { color: #f4f3ff; font-size: 22px; line-height: 1.15; letter-spacing: -.025em; }
@@ -829,9 +834,12 @@ html:not(.fullscreen):not(.sidepanel) body:has(.home-view:not([hidden])) { backg
 .drawer-network-row strong{flex:1;font-size:15px;font-weight:600}
 .drawer-network-row>span{color:#8a8ca6;font-size:12.5px;font-weight:500}
 .drawer-network-row>svg{width:16px;height:16px;fill:none;stroke:#8a8ca6;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.drawer-network-dot,.network-sheet-dot{width:10px;height:10px;flex:none;border-radius:50%}
-.drawer-network-dot.mainnet-dot,.network-sheet-option.mainnet-option .network-sheet-dot{background:#8d6bff;box-shadow:0 0 9px #8d6bff55}
-.drawer-network-dot.testnet4-dot,.network-sheet-option.testnet4-option .network-sheet-dot{background:#f2b84b;box-shadow:0 0 9px #f2b84b55}
+.drawer-network-coin-icon{width:24px;height:24px;flex:none;display:block;border-radius:50%;overflow:hidden}
+.drawer-network-coin-icon img{display:block;width:100%;height:100%}
+.drawer-network-coin-icon.testnet4-icon img{filter:grayscale(1) brightness(.88)}
+.network-sheet-dot{width:10px;height:10px;flex:none;border-radius:50%}
+.network-sheet-option.mainnet-option .network-sheet-dot{background:#f2b84b;box-shadow:0 0 9px #f2b84b55}
+.network-sheet-option.testnet4-option .network-sheet-dot{background:#8c8c8c;box-shadow:0 0 9px #8c8c8c55}
 .network-sheet{position:absolute;inset:0;z-index:30;display:flex;align-items:flex-end;justify-content:center}
 .network-sheet-backdrop{position:absolute;inset:0;width:100%;height:100%;border:0;background:#05040ab8}
 .network-sheet-panel{position:relative;width:100%;padding:10px 20px 24px;border-top:1px solid #26243a;border-radius:24px 24px 0 0;background:#0f0e1a;box-shadow:0 -16px 36px #0006;animation:network-sheet-in .22s ease-out both}
@@ -843,7 +851,10 @@ html.fullscreen .network-sheet-panel{width:min(380px,100vw)}
 .network-sheet-option:hover{background:#19182a}
 .network-sheet-option.mainnet-option.is-selected{border-color:#8d6bff80;background:#8d6bff14}
 .network-sheet-option.testnet4-option.is-selected{border-color:#f2b84b80;background:#f2b84b14}
-.network-sheet-option>span{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+.network-sheet-coin-icon{width:32px;height:32px;flex:none;display:block;border-radius:50%;overflow:hidden}
+.network-sheet-coin-icon img{display:block;width:100%;height:100%}
+.testnet4-option .network-sheet-coin-icon img{filter:grayscale(1) brightness(.88)}
+.network-sheet-option>span:not(.network-sheet-coin-icon){min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
 .network-sheet-option strong{font-size:15px;font-weight:600}
 .network-sheet-option small{color:#a9a7bd;font-size:12.5px}
 .network-sheet-radio{width:18px;height:18px;flex:none;border:2px solid #34305a;border-radius:50%;box-sizing:border-box}
@@ -881,14 +892,6 @@ html.fullscreen .network-sheet-panel{width:min(380px,100vw)}
   background: #141320;
 }
 .send-view[data-stage="recipient"] .send-heading h1 { color: #f1efe9; }
-.send-view[data-network="mainnet"] .flow-network i {
-  background: #34d399;
-  box-shadow: none;
-}
-.send-view[data-network="testnet4"] .flow-network i {
-  background: #f5b83d;
-  box-shadow: none;
-}
 .send-view[data-stage="recipient"] .send-stepper {
   display: block;
   margin-top: 14px;
