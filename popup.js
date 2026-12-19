@@ -6,6 +6,9 @@ import { formatHiddenHistoryAmount, formatSignedHistoryAmount } from './src/hist
 import { enableBiometricUnlock, getBiometricPassphrase, hasBiometricUnlock } from './src/biometric-unlock.js';
 import { isMainScrollAtTop } from './src/home-history-scroll.js';
 import { observeBalanceCardForRefreshPosition } from './src/home-refresh-position.js';
+import { initializeLocalization } from './src/localization.js';
+
+const localization = await initializeLocalization();
 
 const popupQuery = new URLSearchParams(location.search);
 const fingerprintFlow = popupQuery.get('fingerprint-flow');
@@ -249,7 +252,7 @@ let fingerprintLoginGeneration = 0;
 let passwordUnlockGeneration = 0;
 function renderUnlockDescription() {
   const description = byId('unlock-description');
-  description.textContent = unlockPasswordNotice || (fingerprintUnlockAvailable
+  description.textContent = unlockPasswordNotice || localization.t(fingerprintUnlockAvailable
     ? 'Use your fingerprint or password.'
     : 'Enter your password to unlock.');
   description.classList.toggle('is-error', Boolean(unlockPasswordNotice));
@@ -527,7 +530,9 @@ function renderRecipientEntry() {
   } else if (address) {
     validation.textContent = valid
       ? `Valid ${activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4'} SegWit address.`
-      : `Enter a ${activeNetworkId === 'mainnet' ? 'bc1… SegWit' : 'tb1… SegWit'} address for ${networkNames[activeNetworkId]}.`;
+      : activeNetworkId === 'mainnet'
+        ? 'Enter a bc1… SegWit address for Bitcoin Mainnet.'
+        : 'Enter a tb1… SegWit address for Testnet 4.';
     validation.className = `address-validation ${valid ? 'valid' : 'invalid'}`;
     validation.hidden = false;
   } else {
@@ -868,6 +873,8 @@ function setSendStatus(message, success = false, warning = false) {
 }
 function renderTryCounter(value) {
   const display = byId('tries-display');
+  const prefix = byId('tries-prefix');
+  const label = byId('tries-label');
   const accessible = byId('tries-accessible');
   if (!display) return;
   const currentValue = Math.max(0, Math.floor(Number(value) || 0));
@@ -907,7 +914,14 @@ function renderTryCounter(value) {
     digitIndex += 1;
   }
   display.dataset.value = String(currentValue);
-  if (accessible) accessible.textContent = `${formatted} tries…`;
+  const countMarker = '__TRY_COUNT__';
+  const localizedCounter = localization.t('{count} tries…', { count: countMarker });
+  const markerIndex = localizedCounter.indexOf(countMarker);
+  if (markerIndex >= 0) {
+    if (prefix) prefix.textContent = localizedCounter.slice(0, markerIndex);
+    if (label) label.textContent = localizedCounter.slice(markerIndex + countMarker.length);
+  }
+  if (accessible) accessible.textContent = localization.t('{count} tries…', { count: formatted });
 }
 function coinUnit(networkId = activeNetworkId) { return networkId === 'mainnet' ? 'BTC' : 'tBTC'; }
 function compactAddress(address) { return address.length > 30 ? `${address.slice(0, 13)}…${address.slice(-10)}` : address; }
@@ -923,12 +937,12 @@ function transactionDateLabel(tx) {
   const dayDiff = Math.round((startOfDay(today) - startOfDay(date)) / 86_400_000);
   if (dayDiff === 0) return 'Today';
   if (dayDiff === 1) return 'Yesterday';
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return date.toLocaleDateString(document.documentElement.lang || undefined, { month: 'short', day: 'numeric' });
 }
 function transactionTimeLabel(tx) {
   const timestamp = transactionSortTime(tx);
   if (!timestamp) return 'Time unavailable';
-  return new Date(timestamp).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return new Date(timestamp).toLocaleTimeString(document.documentElement.lang || undefined, { hour: 'numeric', minute: '2-digit' });
 }
 function usdForSats(amountSats, networkId = activeNetworkId) {
   if (networkId !== 'mainnet') return '≈ $0.00';
@@ -1094,8 +1108,8 @@ function renderHistory() {
   const hasPendingActivity = visibleActivity.some((tx) => !tx.confirmed);
   byId('history-empty').hidden = visibleActivity.length > 0 || pendingBalance !== 0;
   byId('history-empty-copy').textContent = activeNetworkId === 'testnet4'
-    ? 'Get free test coins from the Testnet 4 faucet and they will show up here.'
-    : 'Your Bitcoin transactions will show up here.';
+    ? localization.t('Get free test coins from the Testnet 4 faucet and they will show up here.')
+    : localization.t('Your Bitcoin transactions will show up here.');
   byId('history-empty-faucet').hidden = activeNetworkId !== 'testnet4';
   if (pendingBalance !== 0 && !hasPendingActivity) {
     const item = document.createElement('button');
@@ -1875,6 +1889,12 @@ function setStage(stage) {
   }
   sendStage = stage;
   byId('edit-recipient').disabled = !canEditSendRecipient();
+  if (stage === 'recipient') {
+    byId('edit-recipient').setAttribute('aria-current', 'step');
+    byId('edit-recipient').setAttribute('aria-label', localization.t('Recipient'));
+  } else {
+    byId('edit-recipient').removeAttribute('aria-current');
+  }
   const steps = { recipient: 1, amount: 2, review: 3, search: 4, submitting: 4, broadcast: 4 };
   const step = steps[stage] || 1;
   byId('send-view').dataset.step = String(step);
@@ -2151,6 +2171,13 @@ function renderAmountStep() {
   setDisabled('preview-spend', !fits);
 }
 
+function clearRecipientStepPreview() {
+  byId('recipient-preview-prefix').textContent = '';
+  byId('recipient-preview-suffix').textContent = '';
+  byId('recipient-preview-ellipsis').hidden = true;
+  byId('edit-recipient').setAttribute('aria-label', localization.t('Recipient'));
+}
+
 function renderAmountValidation() {
   const validation = byId('amount-validation');
   const raw = byId('send-amount').value.trim();
@@ -2230,15 +2257,19 @@ function renderFeePicker() {
     const rate = sendFeeRates[tier];
     const tierAmount = maxSpend ? getMaximumSpend(rate) : amount;
     const locks = chooseSpendPlan(tierAmount, currentSpend?.preferredLockId, maxSpend, rate).locks;
-    byId(`fee-${tier}-eta`).textContent = eta[tier];
+    byId(`fee-${tier}-eta`).textContent = localization.t(eta[tier]);
     byId(`fee-${tier}-value`).textContent = `${estimateSpendFeeAtRate(locks, outputCount, rate).toLocaleString()} sats`;
     document.querySelector(`[data-fee-speed="${tier}"]`).setAttribute('aria-pressed', String(sendFeeChoice === tier));
   }
-  byId('send-fee-tier-label').textContent = `${labels[sendFeeChoice]} · ${sendFeeRate.toLocaleString()} sat/vB`;
+  const selectedTier = localization.t(labels[sendFeeChoice]);
+  byId('send-fee-tier-label').textContent = `${selectedTier} · ${sendFeeRate.toLocaleString()} sat/vB`;
   byId('custom-fee-rate').textContent = customSendFeeRate.toLocaleString();
   byId('custom-fee-controls').hidden = sendFeeChoice !== 'custom';
   byId('toggle-custom-fee').textContent = sendFeeChoice === 'custom' ? 'Hide custom rate' : 'Set custom rate ›';
-  byId('apply-fee-choice').textContent = `Use ${labels[sendFeeChoice]} · ${sendFeeEstimateSats.toLocaleString()} sats`;
+  byId('apply-fee-choice').textContent = localization.t('Use {tier} · {amount} sats', {
+    tier: selectedTier,
+    amount: sendFeeEstimateSats.toLocaleString(),
+  });
   byId('open-fee-picker').disabled = !sendFeeEstimateReady;
 }
 
@@ -2284,6 +2315,7 @@ function openSend(preferredLockId = null, { skipRecovery = false } = {}) {
   byId('send-network').textContent = activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4';
   byId('recipient-helper').textContent = 'Paste or scan a SegWit address.';
   byId('destination').value = '';
+  clearRecipientStepPreview();
   byId('send-amount').value = '';
   byId('amount-validation').textContent = '';
   byId('amount-validation').hidden = true;
@@ -2366,6 +2398,7 @@ byId('send-back').addEventListener('click', () => {
   if (sendStage === 'recipient') {
     stopQrCamera();
     recipientMode = 'entry';
+    clearRecipientStepPreview();
     showView('home');
   }
   else if (sendStage === 'amount') { setSendStatus(''); setStage('recipient'); }
@@ -2986,7 +3019,7 @@ async function previewCurrentSpend() {
     const details = document.createElement('div');
     details.className = 'send-summary-details';
     for (const [label, value] of [
-      ['Vaults used', `${selectedInputs.length} separate PQSB vaults`],
+      ['Vaults used', selectedInputs.length === 1 ? '1 separate PQSB vault' : `${selectedInputs.length} separate PQSB vaults`],
       ...selectedInputs.map(({ lock: inputLock }, index) => [`Vault ${index + 1}`, `Level ${inputLock.level} · ${inputLock.address}`]),
       ...(!maxSpend ? [['Change to fresh vault', changeLock.address]] : []),
       ...(!maxSpend && !dappPaymentRequestId ? [['Returned amount', coinAmount(built.changeSats, signingLock.networkId)]] : []),
@@ -3500,8 +3533,46 @@ function showDrawerPage(page) {
   const views = { home: 'settings-menu-home', addresses: 'drawer-addresses', backup: 'drawer-backup', settings: 'drawer-settings', 'help-about': 'drawer-help-about' };
   for (const [name, id] of Object.entries(views)) byId(id).hidden = name !== page;
   byId('drawer-close').hidden = page !== 'home';
-  if (page === 'settings') { loadDrawerLevel(); loadDrawerAutoLock(); loadDrawerFingerprint().catch(() => {}); loadDrawerDiagnostics().catch(() => {}); }
+  if (page === 'settings') {
+    renderLanguageOptions();
+    loadDrawerLevel();
+    loadDrawerAutoLock();
+    loadDrawerFingerprint().catch(() => {});
+    loadDrawerDiagnostics().catch(() => {});
+  }
 }
+
+function renderLanguageOptions() {
+  const selected = localization.locale();
+  byId('drawer-language-name').textContent = localization.displayName(selected);
+  document.querySelectorAll('.language-option').forEach((option) => {
+    const isSelected = option.dataset.locale === selected;
+    option.setAttribute('aria-selected', String(isSelected));
+    option.tabIndex = isSelected ? 0 : -1;
+  });
+}
+
+byId('drawer-open-language').addEventListener('click', () => {
+  renderLanguageOptions();
+  byId('language-sheet').hidden = false;
+  byId('drawer-open-language').setAttribute('aria-expanded', 'true');
+  document.querySelector('.language-option[aria-selected="true"]')?.focus();
+});
+function closeLanguageSheet() {
+  byId('language-sheet').hidden = true;
+  byId('drawer-open-language').setAttribute('aria-expanded', 'false');
+  byId('drawer-open-language').focus({ preventScroll: true });
+}
+byId('language-sheet-backdrop').addEventListener('click', closeLanguageSheet);
+document.querySelectorAll('.language-option').forEach((option) => option.addEventListener('click', async () => {
+  try {
+    await localization.setLocale(option.dataset.locale);
+    renderLanguageOptions();
+    closeLanguageSheet();
+  } catch {
+    // Keep the picker open if the selected locale could not be loaded or saved.
+  }
+}));
 
 let persistentFingerprintSetupStarted = false;
 function showPersistentFingerprintSetup() {
