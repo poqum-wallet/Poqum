@@ -807,10 +807,10 @@ function setRefreshIndicator(state, { preserveError = false, showChecking = true
   peek.hidden = !['refreshing', 'refreshed'].includes(state) || (state === 'refreshing' && !showChecking);
   retry.hidden = state !== 'failed';
   text.textContent = state === 'refreshing'
-    ? `Checking ${activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4'}…`
+    ? 'Refreshing balance…'
     : state === 'refreshed' ? 'Up to date' : '';
   live.textContent = state === 'refreshing'
-    ? `Checking ${activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4'} balance.`
+    ? 'Refreshing balance.'
     : state === 'refreshed' ? 'Balance updated.'
       : state === 'failed' ? 'Couldn’t update the balance. Retry is available.' : '';
   if (state === 'refreshed') {

@@ -46,6 +46,8 @@ test('balance refresh stays click-triggered on the history handle', () => {
   assert.match(css, /prefers-reduced-motion:\s*reduce[^}]*history-sheet-handle-track i\s*\{\s*transition:\s*none/);
   assert.match(popupSource, /byId\('home-refresh-button'\)\.setAttribute\('data-refreshing', 'true'\)/);
   assert.match(popupSource, /if \(state !== 'refreshing'\) byId\('home-refresh-button'\)\.removeAttribute\('data-refreshing'\)/);
+  assert.match(popupSource, /text\.textContent = state === 'refreshing'\s*\? 'Refreshing balance…'/);
+  assert.match(popupSource, /live\.textContent = state === 'refreshing'\s*\? 'Refreshing balance\.'/);
   assert.match(popupSource, /const indicatorRequestId = historyNetworkId === activeNetworkId \? \+\+refreshIndicatorRequestGeneration : null;/);
   assert.match(popupSource, /if \(indicatorRequestId !== null\) setRefreshIndicator\('refreshing', \{ showChecking \}\);/);
   assert.match(popupSource, /if \(indicatorRequestId === refreshIndicatorRequestGeneration && activeNetworkId === historyNetworkId\) \{\s*const state = selectedNetworkFailures/);
