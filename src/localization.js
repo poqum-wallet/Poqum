@@ -11,10 +11,14 @@ const localeNames = {
 };
 
 const originalText = new WeakMap();
+const renderedText = new WeakMap();
 const originalAttributes = new WeakMap();
+const renderedAttributes = new WeakMap();
 let activeMessages = {};
 let activeLocale = 'en';
 let mutationObserver;
+let localeRequestSequence = 0;
+let localeCommitQueue = Promise.resolve();
 
 function interpolate(template, values) {
   return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, key) => String(values[key] ?? `{${key}}`));
@@ -35,7 +39,7 @@ function translateCore(message, messages, values) {
     const parts = pattern.split(/\{([a-zA-Z0-9_]+)\}/g);
     const names = [];
     const expression = new RegExp(`^${parts.map((part, index) => {
-      if (index % 2) { names.push(part); return '(.+?)'; }
+      if (index % 2) { names.push(part); return '(.*?)'; }
       return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     }).join('')}$`);
     const match = message.match(expression);
@@ -43,42 +47,50 @@ function translateCore(message, messages, values) {
     const captured = Object.fromEntries(names.map((name, index) => [name, values[name] ?? match[index + 1]]));
     return translation ? interpolate(translation, captured) : interpolate(pattern, captured);
   }
-  return message;
+  return interpolate(message, values);
 }
 
 const localizedAttributes = ['aria-label', 'aria-description', 'title', 'placeholder', 'alt'];
 
-function localizeTextNode(node) {
-  const source = originalText.get(node) ?? node.nodeValue;
-  if (originalText.has(node) && node.nodeValue === translateMessage(source)) return;
-  if (!originalText.has(node)) originalText.set(node, source);
+function localizeTextNode(node, force = false) {
+  if (node.parentElement?.closest?.('[data-no-localize]')) return;
+  const current = node.nodeValue;
+  if (!force && renderedText.has(node) && current === renderedText.get(node)) return;
+  const source = force ? originalText.get(node) ?? current : current;
+  originalText.set(node, source);
   const next = translateMessage(source);
-  if (node.nodeValue !== next) node.nodeValue = next;
+  renderedText.set(node, next);
+  if (current !== next) node.nodeValue = next;
 }
 
-function localizeElement(element) {
+function localizeElement(element, force = false) {
+  if (element.closest?.('[data-no-localize]')) return;
   for (const attribute of localizedAttributes) {
     if (!element.hasAttribute(attribute)) continue;
     let originals = originalAttributes.get(element);
     if (!originals) { originals = new Map(); originalAttributes.set(element, originals); }
-    const source = originals.get(attribute) ?? element.getAttribute(attribute);
-    if (originals.has(attribute) && element.getAttribute(attribute) === translateMessage(source)) continue;
+    let rendered = renderedAttributes.get(element);
+    if (!rendered) { rendered = new Map(); renderedAttributes.set(element, rendered); }
+    const current = element.getAttribute(attribute);
+    if (!force && rendered.has(attribute) && current === rendered.get(attribute)) continue;
+    const source = force ? originals.get(attribute) ?? current : current;
     originals.set(attribute, source);
     const next = translateMessage(source);
-    if (element.getAttribute(attribute) !== next) element.setAttribute(attribute, next);
+    rendered.set(attribute, next);
+    if (current !== next) element.setAttribute(attribute, next);
   }
 }
 
-function localizeSubtree(root) {
-  if (root.nodeType === Node.TEXT_NODE) { localizeTextNode(root); return; }
+function localizeSubtree(root, force = false) {
+  if (root.nodeType === Node.TEXT_NODE) { localizeTextNode(root, force); return; }
   if (root.nodeType !== Node.ELEMENT_NODE && root.nodeType !== Node.DOCUMENT_NODE) return;
-  if (root.nodeType === Node.ELEMENT_NODE) localizeElement(root);
+  if (root.nodeType === Node.ELEMENT_NODE) localizeElement(root, force);
   const document = root.nodeType === Node.DOCUMENT_NODE ? root : root.ownerDocument;
   const walker = document?.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
   if (walker) {
     while (walker.nextNode()) {
-      if (walker.currentNode.nodeType === Node.ELEMENT_NODE) localizeElement(walker.currentNode);
-      else localizeTextNode(walker.currentNode);
+      if (walker.currentNode.nodeType === Node.ELEMENT_NODE) localizeElement(walker.currentNode, force);
+      else localizeTextNode(walker.currentNode, force);
     }
   }
 }
@@ -119,12 +131,20 @@ export async function initializeLocalization({ document = globalThis.document, s
     t: (message, values) => translateMessage(message, activeMessages, values),
     async setLocale(locale) {
       if (!SUPPORTED_LOCALES.includes(locale)) throw new Error('Unsupported language.');
+      const request = ++localeRequestSequence;
       const messages = await loadMessages(locale, runtime);
-      await storage?.set({ [LANGUAGE_KEY]: locale });
-      activeLocale = locale;
-      activeMessages = messages;
-      document.documentElement.lang = locale;
-      localizeSubtree(document);
+      const commit = localeCommitQueue.then(async () => {
+        if (request !== localeRequestSequence) return false;
+        await storage?.set({ [LANGUAGE_KEY]: locale });
+        if (request !== localeRequestSequence) return false;
+        activeLocale = locale;
+        activeMessages = messages;
+        document.documentElement.lang = locale;
+        localizeSubtree(document, true);
+        return true;
+      });
+      localeCommitQueue = commit.catch(() => {});
+      return commit;
     },
   };
 }

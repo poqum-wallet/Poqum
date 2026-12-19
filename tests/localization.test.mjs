@@ -246,6 +246,120 @@ test('localized strings interpolate dynamic values and preserve unmatched Englis
   assert.equal(translateMessage('3 confirmations', messages), '3 confirmations');
   assert.equal(translateMessage('Untranslated source', messages), 'Untranslated source');
   assert.equal(translateMessage('  Settings  ', { Settings: 'Paramètres' }), '  Paramètres  ');
+  assert.equal(translateMessage('UNLOCKED · 1 ACCOUNT FOUND', {
+    'UNLOCKED · {count} ACCOUNT{plural} FOUND': 'DÉVERROUILLÉ · {count} COMPTE{plural} TROUVÉ{plural}',
+  }), 'DÉVERROUILLÉ · 1 COMPTE TROUVÉ');
+  assert.equal(translateMessage('Pending {count}', {}, { count: 3 }), 'Pending 3');
+});
+
+test('localization preserves opaque dApp messages and tracks application-updated labels', async () => {
+  const descriptors = new Map(['Node', 'NodeFilter', 'MutationObserver', 'fetch'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  const attrs = new Map([['aria-label', 'Show password']]);
+  const element = {
+    nodeType: 1,
+    hasAttribute: (name) => attrs.has(name),
+    getAttribute: (name) => attrs.get(name),
+    setAttribute: (name, value) => attrs.set(name, value),
+    closest: () => null,
+  };
+  const text = { nodeType: 3, nodeValue: 'Show password', parentElement: element };
+  const opaque = { nodeType: 1, closest() { return this; } };
+  const protectedText = { nodeType: 3, nodeValue: 'Welcome', parentElement: opaque };
+  const root = { nodeType: 1, lang: '', closest: () => null };
+  const walk = [element, text, opaque, protectedText];
+  let observerCallback;
+  const document = {
+    nodeType: 9,
+    documentElement: root,
+    createTreeWalker: () => {
+      let index = 0;
+      return { currentNode: null, nextNode() { if (index >= walk.length) return false; this.currentNode = walk[index++]; return true; } };
+    },
+  };
+  try {
+    globalThis.Node = { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_NODE: 9 };
+    globalThis.NodeFilter = { SHOW_ELEMENT: 1, SHOW_TEXT: 4 };
+    globalThis.MutationObserver = class { constructor(callback) { observerCallback = callback; } observe() {} disconnect() {} };
+    globalThis.fetch = async (url) => {
+      const locale = String(url).match(/language\/(.+)\.json/)?.[1];
+      const catalogs = {
+        en: {},
+        fr: { 'Show password': 'Afficher le mot de passe', 'Hide password': 'Masquer le mot de passe', Welcome: 'Bienvenue' },
+        ja: { 'Show password': 'パスワードを表示', 'Hide password': 'パスワードを隠す', Welcome: 'ようこそ' },
+      };
+      return { ok: true, json: async () => catalogs[locale] };
+    };
+    const localization = await initializeLocalization({
+      document,
+      storage: { get: async () => ({ [LANGUAGE_KEY]: 'en' }), set: async () => {} },
+      runtime: { getURL: (path) => path },
+    });
+    await localization.setLocale('fr');
+    assert.equal(text.nodeValue, 'Afficher le mot de passe');
+    assert.equal(attrs.get('aria-label'), 'Afficher le mot de passe');
+    assert.equal(protectedText.nodeValue, 'Welcome');
+
+    text.nodeValue = 'Hide password';
+    attrs.set('aria-label', 'Hide password');
+    observerCallback([{ type: 'characterData', target: text }, { type: 'attributes', target: element }]);
+    assert.equal(text.nodeValue, 'Masquer le mot de passe');
+    assert.equal(attrs.get('aria-label'), 'Masquer le mot de passe');
+
+    await localization.setLocale('ja');
+    assert.equal(text.nodeValue, 'パスワードを隠す');
+    assert.equal(attrs.get('aria-label'), 'パスワードを隠す');
+    assert.equal(protectedText.nodeValue, 'Welcome');
+  } finally {
+    for (const [key, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  }
+});
+
+test('language buttons stay keyboard reachable and locale changes refresh history', async () => {
+  const popup = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
+  assert.match(popup, /option\.tabIndex = 0/);
+  assert.match(popup, /const changed = await localization\.setLocale\(option\.dataset\.locale\);[\s\S]*renderHistory\(\)/);
+  const localization = await readFile(new URL('../src/localization.js', import.meta.url), 'utf8');
+  assert.match(localization, /localeCommitQueue/);
+  assert.match(localization, /request !== localeRequestSequence/);
+});
+
+test('a slower earlier locale load cannot overwrite the latest language selection', async () => {
+  const descriptors = new Map(['Node', 'NodeFilter', 'MutationObserver', 'fetch'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  const root = { nodeType: 1, lang: '', closest: () => null };
+  const document = { nodeType: 9, documentElement: root, createTreeWalker: () => ({ nextNode: () => false }) };
+  const pending = new Map();
+  const writes = [];
+  try {
+    globalThis.Node = { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_NODE: 9 };
+    globalThis.NodeFilter = { SHOW_ELEMENT: 1, SHOW_TEXT: 4 };
+    globalThis.MutationObserver = class { observe() {} disconnect() {} };
+    globalThis.fetch = async (url) => {
+      const locale = String(url).match(/language\/(.+)\.json/)?.[1];
+      if (locale === 'en') return { ok: true, json: async () => ({}) };
+      return new Promise((resolve) => pending.set(locale, () => resolve({ ok: true, json: async () => ({ locale }) })));
+    };
+    const localization = await initializeLocalization({
+      document,
+      storage: { get: async () => ({ [LANGUAGE_KEY]: 'en' }), set: async (value) => { writes.push(value[LANGUAGE_KEY]); } },
+      runtime: { getURL: (path) => path },
+    });
+    const french = localization.setLocale('fr');
+    const japanese = localization.setLocale('ja');
+    pending.get('ja')();
+    assert.equal(await japanese, true);
+    pending.get('fr')();
+    assert.equal(await french, false);
+    assert.equal(localization.locale(), 'ja');
+    assert.deepEqual(writes, ['ja']);
+  } finally {
+    for (const [key, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  }
 });
 
 test('settings includes a persisted-language picker for every supported locale', async () => {

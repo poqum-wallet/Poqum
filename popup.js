@@ -3548,7 +3548,7 @@ function renderLanguageOptions() {
   document.querySelectorAll('.language-option').forEach((option) => {
     const isSelected = option.dataset.locale === selected;
     option.setAttribute('aria-selected', String(isSelected));
-    option.tabIndex = isSelected ? 0 : -1;
+    option.tabIndex = 0;
   });
 }
 
@@ -3566,7 +3566,9 @@ function closeLanguageSheet() {
 byId('language-sheet-backdrop').addEventListener('click', closeLanguageSheet);
 document.querySelectorAll('.language-option').forEach((option) => option.addEventListener('click', async () => {
   try {
-    await localization.setLocale(option.dataset.locale);
+    const changed = await localization.setLocale(option.dataset.locale);
+    if (changed === false) return;
+    renderHistory();
     renderLanguageOptions();
     closeLanguageSheet();
   } catch {
