@@ -31,3 +31,6 @@ async function requestCamera() {
 
 retry.addEventListener('click', () => { void requestCamera(); });
 void requestCamera();
+import { initializeLocalization } from './src/localization.js';
+
+await initializeLocalization();

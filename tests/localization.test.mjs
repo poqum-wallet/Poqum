@@ -1,0 +1,316 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { LANGUAGE_KEY, SUPPORTED_LOCALES, initializeLocalization, translateMessage } from '../src/localization.js';
+
+const readLocale = async (locale) => JSON.parse(await readFile(new URL(`../language/${locale}.json`, import.meta.url), 'utf8'));
+
+test('all supported locale files use the same English message catalog', async () => {
+  const catalogs = await Promise.all(SUPPORTED_LOCALES.map(readLocale));
+  const expected = Object.keys(catalogs[0]).sort();
+  for (const catalog of catalogs.slice(1)) assert.deepEqual(Object.keys(catalog).sort(), expected);
+});
+
+test('English catalog uses blank values as source strings', async () => {
+  const english = await readLocale('en');
+  assert.ok(Object.keys(english).length > 100);
+  assert.ok(Object.values(english).every((value) => value === ''));
+});
+
+test('balance refresh status messages are translated in every supported locale', async () => {
+  const messages = [
+    'Refreshing balance…',
+    'Up to date',
+    'Refreshing balance.',
+    'Balance updated.',
+    'Couldn’t update the balance. Retry is available.',
+  ];
+  for (const locale of SUPPORTED_LOCALES.filter((item) => item !== 'en')) {
+    const catalog = await readLocale(locale);
+    for (const message of messages) assert.ok(catalog[message], `${locale} is missing: ${message}`);
+  }
+});
+
+test('transaction date labels are translated and dates follow the selected locale', async () => {
+  const messages = ['Today', 'Yesterday', 'Earlier', 'Time unavailable'];
+  for (const locale of SUPPORTED_LOCALES.filter((item) => item !== 'en')) {
+    const catalog = await readLocale(locale);
+    for (const message of messages) assert.ok(catalog[message], `${locale} is missing: ${message}`);
+  }
+  const popup = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
+  assert.match(popup, /date\.toLocaleDateString\(document\.documentElement\.lang/);
+  assert.match(popup, /toLocaleTimeString\(document\.documentElement\.lang/);
+});
+
+test('network-specific recipient errors are translated and long button labels can expand', async () => {
+  const messages = [
+    'Enter a tb1… SegWit address for Testnet 4.',
+    'Enter a bc1… SegWit address for Bitcoin Mainnet.',
+    'Camera access was denied. Allow camera access in Chrome, then try again.',
+    '~1 hour',
+    '~30 min',
+    '~10 min',
+  ];
+  for (const locale of SUPPORTED_LOCALES.filter((item) => item !== 'en')) {
+    const catalog = await readLocale(locale);
+    for (const message of messages) assert.ok(catalog[message], `${locale} is missing: ${message}`);
+  }
+  const css = await readFile(new URL('../popup.css', import.meta.url), 'utf8');
+  const popup = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
+  assert.match(popup, /Enter a tb1… SegWit address for Testnet 4\./);
+  assert.match(css, /\.send-view\[data-stage="recipient"\] \.recipient-input-actions\s*\{\s*width:\s*max-content;\s*max-width:\s*52%;\s*align-items:\s*flex-end;/);
+  assert.match(css, /\.send-view\[data-stage="recipient"\] \.recipient-input-actions \.paste-button\s*\{\s*box-sizing:\s*border-box;\s*width:\s*max-content;\s*min-width:\s*84px;\s*max-width:\s*100%;/);
+});
+
+test('fee tier, estimate timing, and apply button use the selected language', async () => {
+  const popup = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
+  assert.match(popup, /localization\.t\(eta\[tier\]\)/);
+  assert.match(popup, /const selectedTier = localization\.t\(labels\[sendFeeChoice\]\)/);
+  assert.match(popup, /localization\.t\('Use \{tier\} · \{amount\} sats'/);
+  for (const locale of SUPPORTED_LOCALES.filter((item) => item !== 'en')) {
+    const catalog = await readLocale(locale);
+    for (const message of ['Slow', 'Normal', 'Fast', 'Custom', 'Use {tier} · {amount} sats', '~1 hour', '~30 min', '~10 min']) {
+      assert.ok(catalog[message], `${locale} is missing: ${message}`);
+    }
+    const tier = translateMessage('Use {tier} · {amount} sats', catalog, {
+      tier: translateMessage('Fast', catalog),
+      amount: '1,179',
+    });
+    assert.notEqual(tier, 'Use Fast · 1,179 sats', `${locale} did not translate the apply button`);
+  }
+});
+
+test('animated signing try counter localizes its text around the count', async () => {
+  const popup = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../popup.html', import.meta.url), 'utf8');
+  assert.match(popup, /localization\.t\('\{count\} tries…', \{ count: countMarker \}\)/);
+  assert.match(popup, /accessible\.textContent = localization\.t\('\{count\} tries…'/);
+  assert.match(html, /id="tries-prefix"[\s\S]*id="tries-display"[\s\S]*id="tries-label"/);
+  for (const locale of SUPPORTED_LOCALES.filter((item) => item !== 'en')) {
+    const catalog = await readLocale(locale);
+    assert.ok(catalog['{count} tries…'], `${locale} is missing the translated try counter`);
+    const counter = translateMessage('{count} tries…', catalog, { count: '500,000' });
+    assert.notEqual(counter, '500,000 tries…', `${locale} did not translate the try counter`);
+    assert.ok(counter.includes('500,000'), `${locale} dropped the try count`);
+  }
+});
+
+test('recipient is named on the first step and its previous address is cleared when closing the flow', async () => {
+  const html = await readFile(new URL('../popup.html', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../popup.css', import.meta.url), 'utf8');
+  const popup = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
+  assert.match(html, /class="recipient-step-title">Recipient<\/span>/);
+  assert.match(css, /#send-view\[data-stage="recipient"\] \.recipient-step-title\s*\{\s*display:\s*inline;/);
+  assert.match(css, /#send-view\[data-stage="recipient"\] \.recipient-step-address,\s*#send-view\[data-stage="recipient"\] \.send-recipient-step-edit svg\s*\{\s*display:\s*none;/);
+  assert.match(popup, /setAttribute\('aria-current', 'step'\)/);
+  assert.match(popup, /function clearRecipientStepPreview\(\)[\s\S]*recipient-preview-prefix[\s\S]*recipient-preview-suffix[\s\S]*recipient-preview-ellipsis/);
+  assert.match(popup, /recipientMode = 'entry';\s*clearRecipientStepPreview\(\);\s*showView\('home'\)/);
+  for (const locale of SUPPORTED_LOCALES.filter((item) => item !== 'en')) {
+    const catalog = await readLocale(locale);
+    assert.ok(catalog.Recipient, `${locale} is missing the translated Recipient step label`);
+  }
+});
+
+test('send review, settings, and password strings are translated in every locale', async () => {
+  const messages = [
+    'Checking funding and fees…',
+    'YOU SEND',
+    'AMOUNT',
+    'TO',
+    'On · unlock with your fingerprint',
+    'Check the start and end of the address. This can’t be undone.',
+    'Applies to new vaults only. Vaults you already created don’t change.',
+    'Normal',
+    'Use Normal',
+    'Vaults used',
+    '1 separate PQSB vault',
+    '{count} separate PQSB vaults',
+    'Vault {number}',
+    'Level {level} · {address}',
+    'Current password',
+    'New password',
+    'New password (8+ characters)',
+    'Confirm new password',
+    'Use your fingerprint or password.',
+  ];
+  for (const locale of SUPPORTED_LOCALES.filter((item) => item !== 'en')) {
+    const catalog = await readLocale(locale);
+    for (const message of messages) assert.ok(catalog[message], `${locale} is missing: ${message}`);
+    assert.notEqual(translateMessage('2 separate PQSB vaults', catalog), '2 separate PQSB vaults', `${locale} did not translate the vault count`);
+    assert.notEqual(translateMessage('Vault 1', catalog), 'Vault 1', `${locale} did not translate the vault label`);
+    assert.notEqual(translateMessage('Level 72 · tb1qexample', catalog), 'Level 72 · tb1qexample', `${locale} did not translate the level and address label`);
+  }
+  const popup = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
+  assert.match(popup, /description\.textContent = unlockPasswordNotice \|\| localization\.t\(fingerprintUnlockAvailable/);
+});
+
+test('restore completion title, copy, and import steps are localized', async () => {
+  const messages = [
+    'Welcome',
+    'Import',
+    'Password',
+    'Restore',
+    'Ready',
+    'Welcome back.',
+    'Your wallet is restored with your recovered keys and saved vaults. Pin Poqum Wallet to your toolbar so it’s always one click away.',
+  ];
+  for (const locale of SUPPORTED_LOCALES.filter((item) => item !== 'en')) {
+    const catalog = await readLocale(locale);
+    for (const message of messages) assert.ok(catalog[message], `${locale} is missing: ${message}`);
+  }
+  const onboarding = await readFile(new URL('../onboarding.js', import.meta.url), 'utf8');
+  assert.match(onboarding, /label\.textContent = localization\.t\(name\)/);
+  assert.match(onboarding, /localization\.t\('Welcome back\.'\)/);
+  assert.match(onboarding, /localization\.t\(importFlow\s*\?[\s\S]*Your wallet is restored with your recovered keys and saved vaults/);
+});
+
+test('reported recipient, receive, fee, and spendable-balance messages are localized', async () => {
+  const messages = [
+    'Clear',
+    'Send only {network} {unit}. This vault takes one deposit; the next Receive creates a fresh one.',
+    'Couldn’t get the network fee. Check your connection and try again.',
+    'Amount exceeds the available spendable balance.',
+    'Enter a positive BTC amount with up to 8 decimal places.',
+    'Click fingerprint to continue in this tab.',
+    'Clear address',
+    'Show balance in BTC',
+    'Show balance',
+    'Aggregate unconfirmed balance across your vaults',
+    'hidden amount',
+    'Check whether this transaction is confirmed',
+    'Check confirmation status',
+    'Just now',
+    'Still unconfirmed. Activate the clock icon to check again.',
+    'Could not check confirmation. Activate the clock icon to try again.',
+    'Submitting Bitcoin transaction',
+    'Back to previous send step',
+    'Payment recipient',
+    'Payment approval progress',
+    'Payment link copied.',
+    'Transaction ID copied',
+    'Change to fresh vault',
+    'Signed transaction returned',
+    'Clipboard unavailable. Write down the words in order.',
+    'Creating password…',
+    'Could not unlock this wallet.',
+    'Erasing wallet…',
+    'Do not reuse',
+    'Lock after',
+    'Encrypting vault keys…',
+    'Updating password…',
+    'Password updated.',
+    'Wallet is protected, but could not be opened.',
+    'Preparing payment review…',
+    'Could not load wallet.',
+    'Restoring your',
+    '05 — Ready',
+    '✗  CHECK YOUR PAPER',
+    'Hide file password',
+    'Not estimated',
+    'Save and return signed transaction',
+    'Returning signed transaction',
+    'Signed payment saved',
+    'Return signed transaction',
+    'Could not reject this payment. Try again.',
+  ];
+  for (const locale of SUPPORTED_LOCALES.filter((item) => item !== 'en')) {
+    const catalog = await readLocale(locale);
+    for (const message of messages) assert.ok(catalog[message], `${locale} is missing: ${message}`);
+  }
+  assert.equal(translateMessage('Send only Testnet 4 tBTC. This vault takes one deposit; the next Receive creates a fresh one.', {
+    'Send only {network} {unit}. This vault takes one deposit; the next Receive creates a fresh one.': 'Envía solo {network} {unit}. Próxima recepción crea una bóveda nueva.',
+  }), 'Envía solo Testnet 4 tBTC. Próxima recepción crea una bóveda nueva.');
+});
+
+test('localized strings interpolate dynamic values and preserve unmatched English', () => {
+  const messages = {
+    'After {minutes} min · Change': 'Après {minutes} min · Modifier',
+    '{count} confirmations': '{count} confirmations',
+    'Untranslated source': '',
+  };
+  assert.equal(translateMessage('After 5 min · Change', messages), 'Après 5 min · Modifier');
+  assert.equal(translateMessage('3 confirmations', messages), '3 confirmations');
+  assert.equal(translateMessage('Untranslated source', messages), 'Untranslated source');
+  assert.equal(translateMessage('  Settings  ', { Settings: 'Paramètres' }), '  Paramètres  ');
+});
+
+test('settings includes a persisted-language picker for every supported locale', async () => {
+  const html = await readFile(new URL('../popup.html', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../popup.css', import.meta.url), 'utf8');
+  const popup = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
+  for (const locale of SUPPORTED_LOCALES) assert.match(html, new RegExp(`data-locale="${locale}"`));
+  assert.match(html, /id="drawer-open-language"/);
+  assert.match(html, /id="language-sheet"/);
+  assert.match(css, /\.drawer-card\.drawer-language-card\s*\{\s*padding:\s*2px 16px\s*\}/);
+  assert.match(css, /\.drawer-language-card>\.drawer-language-row\s*\{\s*height:\s*56px;\s*min-height:\s*56px\s*\}/);
+  assert.ok(css.indexOf('.drawer-card.drawer-language-card') > css.indexOf('.drawer-card{padding:16px;'));
+  assert.ok(css.indexOf('.drawer-language-card>.drawer-language-row') > css.indexOf('.drawer-row{height:48px;'));
+  assert.match(css, /\.drawer-settings-scroll \.drawer-row,\.drawer-settings-scroll \.drawer-row strong\s*\{font-size:15px\}/);
+  assert.match(css, /\.drawer-settings-scroll\s*\{flex:1 1 auto;min-height:0;gap:0;overflow-y:auto;overscroll-behavior:contain\}/);
+  assert.match(popup, /if \(page === 'settings'\) \{\s*renderLanguageOptions\(\);/);
+});
+
+test('release packaging keeps the language folder in runtime builds', async () => {
+  const script = await readFile(new URL('../scripts/package-release.mjs', import.meta.url), 'utf8');
+  assert.match(script, /function isStoreRuntimeFile\(relative\)/);
+  assert.doesNotMatch(script, /excludedDirectory\s*=\s*\[[^\]]*['"]language['"]/);
+});
+
+test('initial localization translates placeholders and labels on nested static inputs', async () => {
+  const descriptors = new Map(['Node', 'NodeFilter', 'MutationObserver', 'fetch'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  const input = (attributes) => {
+    const values = new Map(Object.entries(attributes));
+    return {
+      nodeType: 1,
+      children: [],
+      hasAttribute: (name) => values.has(name),
+      getAttribute: (name) => values.get(name) ?? null,
+      setAttribute: (name, value) => values.set(name, value),
+    };
+  };
+  const passwordInputs = [
+    input({ placeholder: 'Current password', 'aria-label': 'Current password' }),
+    input({ placeholder: 'New password (8+ characters)', 'aria-label': 'New password' }),
+    input({ placeholder: 'Confirm new password', 'aria-label': 'Confirm new password' }),
+  ];
+  const root = input({ lang: 'en' });
+  root.children = passwordInputs;
+  const walk = [root, ...passwordInputs];
+  const document = {
+    nodeType: 9,
+    documentElement: root,
+    createTreeWalker: (_root, filter) => {
+      let index = 0;
+      return {
+        currentNode: null,
+        nextNode() {
+          while (index < walk.length) {
+            const node = walk[index++];
+            if (filter & 1) { this.currentNode = node; return true; }
+          }
+          return false;
+        },
+      };
+    },
+  };
+  try {
+    globalThis.Node = { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_NODE: 9 };
+    globalThis.NodeFilter = { SHOW_ELEMENT: 1, SHOW_TEXT: 4 };
+    globalThis.MutationObserver = class { observe() {} disconnect() {} };
+    globalThis.fetch = async () => ({ ok: true, json: async () => readLocale('ru') });
+    await initializeLocalization({
+      document,
+      storage: { get: async () => ({ [LANGUAGE_KEY]: 'ru' }) },
+      runtime: { getURL: (path) => path },
+    });
+    assert.equal(passwordInputs[0].getAttribute('placeholder'), 'Текущий пароль');
+    assert.equal(passwordInputs[1].getAttribute('placeholder'), 'Новый пароль (не менее 8 символов)');
+    assert.equal(passwordInputs[1].getAttribute('aria-label'), 'Новый пароль');
+    assert.equal(passwordInputs[2].getAttribute('placeholder'), 'Подтвердите новый пароль');
+  } finally {
+    for (const [key, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  }
+});

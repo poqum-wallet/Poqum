@@ -80,6 +80,7 @@ test('opening payment review checks the fee without renewing the session or crea
     clearTimeout,
     setInterval: () => 1,
     clearInterval() {},
+    initializeLocalization: async () => ({}),
     isValidSegwitAddress: () => true,
     chooseDappPaymentInputs: (locks) => ({ locks, total: 50_000, fee: 1_000 }),
     randomIntegerBelow: () => 1,

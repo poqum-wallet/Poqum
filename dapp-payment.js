@@ -585,3 +585,6 @@ initialize().catch((error) => {
   showReviewError(error instanceof Error ? error.message : 'Could not load this payment request.', false);
   byId('approve-button').hidden = true;
 });
+import { initializeLocalization } from './src/localization.js';
+
+void initializeLocalization().catch(() => {});
