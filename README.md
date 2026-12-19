@@ -104,7 +104,8 @@ pages are not supported. A site can detect Poqum and request a connection, but
 receives no wallet address until you approve it. Approval shares one fresh
 receiving address on the selected network. Connected sites can separately
 request a message signature or a payment; each request requires its own
-approval.
+approval. See the [dApp Developer Guide](https://github.com/poqum-wallet/Poqum/wiki/dApp-Developer-Guide)
+for provider methods, events, examples, and local integration testing.
 
 Preparing a dApp payment checks loaded vault addresses on the selected network
 with the public explorers to find spendable funds. Those providers receive the
