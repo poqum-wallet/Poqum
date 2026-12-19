@@ -104,6 +104,7 @@ const balanceProviderBases = [apiBases, esploraApiBases];
 const balanceProviderNames = ['Mempool.space', 'Blockstream Esplora'];
 const networkNames = { mainnet: 'Bitcoin Mainnet', testnet4: 'Testnet 4' };
 const byId = (id) => document.getElementById(id);
+byId('menu-version').textContent = `Version ${chrome.runtime.getManifest().version}`;
 const homeRefreshPositionObserver = observeBalanceCardForRefreshPosition(
   byId('balance-card'),
   [byId('home-refresh-peek'), byId('home-refresh-retry')],

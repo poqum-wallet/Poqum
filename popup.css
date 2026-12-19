@@ -1178,13 +1178,20 @@ html.fullscreen .network-sheet-panel{width:min(380px,100vw)}
 .settings-menu-item .menu-chevron{width:18px;height:18px;stroke:#8b89a6;stroke-width:2}
 .settings-menu-divider{height:1px;flex:none;margin:6px 4px 2px;background:#ffffff12}
 .drawer-network-divider{margin:10px 0 4px}
-.settings-menu-spacer{flex:1;min-height:0}
 .settings-menu-item.danger{margin-top:0;color:#fb7185}
 .settings-menu-item.danger>svg:first-child{stroke:#fb7185}
+.settings-menu-social{padding:18px 4px 10px;display:flex;flex-direction:column;align-items:center;gap:8px;color:#8b89a6}
+.settings-menu-social-links{display:flex;align-items:center;justify-content:center;gap:26px}
+.settings-menu-social-links a{width:24px;height:24px;display:grid;place-items:center;color:#aaa9b7}
+.settings-menu-social-links a:hover{color:#f4f3ff}
+.settings-menu-social-links svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.settings-menu-version{font-size:13px;line-height:18px}
+#settings-menu-home{gap:0;overflow:hidden}
+.settings-menu-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#37334f transparent}
+#settings-menu-home>#lock-wallet-menu{flex:none;margin-top:8px}
 .drawer-screen{display:flex;flex:1;min-height:0;flex-direction:column;gap:12px;animation:drawer-screen-in .2s ease}
 .drawer-screen[hidden],[hidden].drawer-screen{display:none!important}
 @keyframes drawer-screen-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-#settings-menu-home{gap:0;overflow:visible}
 .drawer-subpage-header{display:flex;align-items:center;gap:12px;flex:none;min-height:40px}
 .drawer-subpage-header strong{font-size:18px;font-weight:600}
 .drawer-back{width:40px;height:40px;flex:none;padding:0;display:grid;place-items:center;border:1px solid #ffffff14;border-radius:12px;color:#c9c7e3;background:#15142a}
