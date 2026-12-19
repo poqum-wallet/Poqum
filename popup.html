@@ -90,6 +90,7 @@
       <nav class="settings-drawer-panel">
         <button id="drawer-close" class="settings-drawer-close" type="button" aria-label="Back to wallet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
         <div id="settings-menu-home" class="drawer-screen">
+        <div class="settings-menu-scroll">
         <section class="drawer-network-section" aria-labelledby="drawer-network-heading">
           <div id="drawer-network-heading" class="drawer-network-heading">Network</div>
           <button id="drawer-network-open" class="drawer-network-row" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="network-sheet">
@@ -110,11 +111,10 @@
         </div>
         <div class="settings-menu-divider"></div>
         <div class="settings-menu-group">
-          <div class="settings-menu-heading">Help and settings</div>
           <button id="open-settings-page" class="settings-menu-item" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Settings</span><svg class="menu-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
-          <a class="settings-menu-item" href="https://github.com/poqum-wallet/Poqum/issues" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-4 4V5Z"/><path d="M12 8.5v3m0 2h.01"/></svg><span>Support</span><svg class="menu-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a>
+          <button id="open-help-about-page" class="settings-menu-item" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9a2.5 2.5 0 1 1 4.3 1.7c-1.2 1.2-1.9 1.4-1.9 3.3M12 17.5v.1"/></svg><span>Help &amp; about</span><svg class="menu-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
         </div>
-        <div class="settings-menu-spacer"></div>
+        </div>
         <button id="lock-wallet-menu" class="settings-menu-item danger" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>Lock</span></button>
         </div>
         <section id="drawer-addresses" class="drawer-screen" hidden>
@@ -125,6 +125,24 @@
           </div>
           <div id="drawer-address-list" class="drawer-scroll-list"></div>
           <button id="drawer-new-address" class="drawer-primary" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New address</button>
+        </section>
+        <section id="drawer-help-about" class="drawer-screen" hidden>
+          <header class="drawer-subpage-header"><button class="drawer-back" type="button" aria-label="Back to menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><strong>Help &amp; about</strong></header>
+          <div class="help-about-brand">
+            <img src="icons/pq-owl-mark.svg" alt="">
+            <strong>Poqum Wallet</strong>
+            <small id="help-about-version"></small>
+          </div>
+          <div class="help-about-links">
+            <a href="https://github.com/poqum-wallet/Poqum/issues" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-4 4V5Z"/><path d="M12 8.5v3m0 2h.01"/></svg><span>Support</span><svg class="help-about-external" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16 17 7M9 7h8v8"/></svg></a>
+            <a href="https://github.com/poqum-wallet/Poqum/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg><span>Privacy policy</span><svg class="help-about-external" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16 17 7M9 7h8v8"/></svg></a>
+            <a href="https://github.com/poqum-wallet/Poqum/blob/main/TERMS.md" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h5M9 12h6m-6 4h6"/></svg><span>Terms of use</span><svg class="help-about-external" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16 17 7M9 7h8v8"/></svg></a>
+          </div>
+          <div class="help-about-social" aria-label="Poqum online">
+            <a href="https://poqum-wallet.github.io/" target="_blank" rel="noopener noreferrer" aria-label="Poqum website" title="Website"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></a>
+            <a href="https://x.com/Poqum_wallet" target="_blank" rel="noopener noreferrer" aria-label="Poqum on X" title="X"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h4.5l11.5 18h-4.5L4 3Zm0 18 7-8m2-2 7-8"/></svg></a>
+            <a href="https://github.com/poqum-wallet/Poqum" target="_blank" rel="noopener noreferrer" aria-label="Poqum on GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.9a3.4 3.4 0 0 0-.9-2.7c3-.3 6.1-1.5 6.1-6.7a5.2 5.2 0 0 0-1.4-3.6 4.8 4.8 0 0 0-.1-3.6s-1.2-.4-3.8 1.4a13.2 13.2 0 0 0-6.9 0C5.4 1.1 4.2 1.5 4.2 1.5a4.8 4.8 0 0 0-.1 3.6 5.2 5.2 0 0 0-1.4 3.6c0 5.2 3.1 6.4 6.1 6.7a3.4 3.4 0 0 0-.9 2.7V22"/></svg></a>
+          </div>
         </section>
         <section id="drawer-backup" class="drawer-screen" hidden>
           <header class="drawer-subpage-header"><button class="drawer-back" type="button" aria-label="Back to menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><strong>Backup &amp; restore</strong></header>
