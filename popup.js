@@ -503,6 +503,7 @@ function isRecipientAddressValid(address, networkId = activeNetworkId) {
 }
 function renderRecipientAddressCard(address) {
   const groups = byId('recipient-address-groups');
+  groups.setAttribute('data-no-localize', '');
   groups.replaceChildren();
   for (let index = 0; index < address.length; index += 4) {
     const group = document.createElement('span');
@@ -2988,6 +2989,7 @@ async function previewCurrentSpend() {
     recipientLabel.textContent = 'TO';
     const recipientAddress = document.createElement('span');
     recipientAddress.className = 'review-address';
+    recipientAddress.setAttribute('data-no-localize', '');
     const chunks = destination.match(/.{1,4}/g) || [destination];
     chunks.forEach((chunk, index) => {
       const part = document.createElement('span');

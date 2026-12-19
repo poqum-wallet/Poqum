@@ -132,7 +132,19 @@ export async function initializeLocalization({ document = globalThis.document, s
     async setLocale(locale) {
       if (!SUPPORTED_LOCALES.includes(locale)) throw new Error('Unsupported language.');
       const request = ++localeRequestSequence;
-      const messages = await loadMessages(locale, runtime);
+      let messages;
+      try {
+        messages = await loadMessages(locale, runtime);
+      } catch (error) {
+        if (request === localeRequestSequence) {
+          const rollback = localeCommitQueue.then(async () => {
+            if (request === localeRequestSequence) await storage?.set({ [LANGUAGE_KEY]: activeLocale });
+          });
+          localeCommitQueue = rollback.catch(() => {});
+          await rollback;
+        }
+        throw error;
+      }
       const commit = localeCommitQueue.then(async () => {
         if (request !== localeRequestSequence) return false;
         await storage?.set({ [LANGUAGE_KEY]: locale });

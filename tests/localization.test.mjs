@@ -347,6 +347,8 @@ test('language buttons stay keyboard reachable and locale changes refresh histor
   const localization = await readFile(new URL('../src/localization.js', import.meta.url), 'utf8');
   assert.match(localization, /localeCommitQueue/);
   assert.match(localization, /request !== localeRequestSequence/);
+  assert.match(popup, /groups\.setAttribute\('data-no-localize', ''\)/);
+  assert.match(popup, /recipientAddress\.setAttribute\('data-no-localize', ''\)/);
 });
 
 test('a slower earlier locale load cannot overwrite the latest language selection', async () => {
@@ -377,6 +379,51 @@ test('a slower earlier locale load cannot overwrite the latest language selectio
     assert.equal(await french, false);
     assert.equal(localization.locale(), 'ja');
     assert.deepEqual(writes, ['ja']);
+  } finally {
+    for (const [key, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  }
+});
+
+test('a failed newer locale load rolls back an older in-flight storage write', async () => {
+  const descriptors = new Map(['Node', 'NodeFilter', 'MutationObserver', 'fetch'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  const root = { nodeType: 1, lang: '', closest: () => null };
+  const document = { nodeType: 9, documentElement: root, createTreeWalker: () => ({ nextNode: () => false }) };
+  const writes = [];
+  let releaseFrench;
+  try {
+    globalThis.Node = { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_NODE: 9 };
+    globalThis.NodeFilter = { SHOW_ELEMENT: 1, SHOW_TEXT: 4 };
+    globalThis.MutationObserver = class { observe() {} disconnect() {} };
+    globalThis.fetch = async (url) => {
+      const locale = String(url).match(/language\/(.+)\.json/)?.[1];
+      if (locale === 'en' || locale === 'fr') return { ok: true, json: async () => ({ locale }) };
+      throw new Error('Japanese catalog unavailable');
+    };
+    const localization = await initializeLocalization({
+      document,
+      storage: {
+        get: async () => ({ [LANGUAGE_KEY]: 'en' }),
+        set: async (value) => {
+          const locale = value[LANGUAGE_KEY];
+          writes.push(locale);
+          if (locale === 'fr') await new Promise((resolve) => { releaseFrench = resolve; });
+        },
+      },
+      runtime: { getURL: (path) => path },
+    });
+    const french = localization.setLocale('fr');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(typeof releaseFrench, 'function');
+    const japanese = localization.setLocale('ja').catch((error) => error);
+    await new Promise((resolve) => setImmediate(resolve));
+    releaseFrench();
+    assert.equal(await french, false);
+    assert.match((await japanese).message, /Japanese catalog unavailable/);
+    assert.deepEqual(writes, ['fr', 'en']);
+    assert.equal(localization.locale(), 'en');
   } finally {
     for (const [key, descriptor] of descriptors) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
