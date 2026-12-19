@@ -8,6 +8,7 @@ import { createDappConnectionWriteQueue } from './dapp-connection-queue.js';
 import { signedDappPaymentCommitmentState } from './dapp-payment-commitment-state.js';
 import { bindPendingDappConnection, isActivePendingDappRequest, isPendingDappRequestForConnection, matchesPendingDappConnectionCancellation } from './dapp-pending-state.js';
 import { DERIVATION_VERSION, deriveVaultEntropy, keyringFormat, normalizeRecoveryPhrase, seedFromRecoveryPhrase, signIdentityMessage } from './keyring.js';
+import { applyWalletDisplayMode, WALLET_DISPLAY_MODE_KEY } from './display-mode.js';
 
 let corePromise;
 let lockWriteQueue = Promise.resolve();
@@ -79,6 +80,30 @@ const pendingDappMaps = {
   message: pendingDappMessages,
   payment: pendingDappPayments,
 };
+
+async function setWalletDisplayMode(mode) {
+  await walletDisplayModeReady;
+  await applyWalletDisplayMode(mode, {
+    storage: chrome.storage.local,
+    action: chrome.action,
+    sidePanel: chrome.sidePanel,
+  });
+  return { mode };
+}
+
+let walletDisplayModeReady = Promise.resolve();
+if (chrome.sidePanel && chrome.action?.setPopup) {
+  walletDisplayModeReady = chrome.storage.local.get(WALLET_DISPLAY_MODE_KEY).then((stored) => {
+    const mode = stored[WALLET_DISPLAY_MODE_KEY] === 'sidepanel' ? 'sidepanel' : 'popup';
+    return applyWalletDisplayMode(mode, {
+      storage: chrome.storage.local,
+      action: chrome.action,
+      sidePanel: chrome.sidePanel,
+    });
+  }).catch((error) => {
+    console.warn('Could not restore the wallet display mode.', error);
+  });
+}
 
 function waitForPendingDappRequest(pending) {
   if (pending.response) return pending.response;
@@ -2312,7 +2337,9 @@ async function updateLockState(message) {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return false;
-  const task = message?.type === 'pqsb:dapp-connect'
+  const task = message?.type === 'pqsb:set-display-mode'
+    ? setWalletDisplayMode(message.mode)
+    : message?.type === 'pqsb:dapp-connect'
     ? requestDappConnection(message, sender)
     : message?.type === 'pqsb:dapp-get-connection'
       ? getDappConnection(sender)

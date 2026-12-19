@@ -2720,7 +2720,9 @@ byId('settings-drawer-backdrop').addEventListener('click', closeSettingsDrawer);
 byId('open-fullscreen').addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('popup.html?fullscreen=1') }));
 const switchSidePanelLabel = byId('switch-side-panel').querySelector('span');
 const firefoxSidebarAction = globalThis.browser?.sidebarAction;
-if (typeof firefoxSidebarAction?.open === 'function') switchSidePanelLabel.textContent = 'Open sidebar';
+const sidePanelSurface = popupQuery.get('surface') === 'sidepanel';
+if (sidePanelSurface) switchSidePanelLabel.textContent = localization.t('Switch to popup');
+else if (typeof firefoxSidebarAction?.open === 'function') switchSidePanelLabel.textContent = localization.t('Open sidebar');
 byId('switch-side-panel').addEventListener('click', async () => {
   if (typeof firefoxSidebarAction?.open === 'function') {
     firefoxSidebarAction.open().catch((error) => {
@@ -2729,11 +2731,23 @@ byId('switch-side-panel').addEventListener('click', async () => {
     });
     return;
   }
+  if (sidePanelSurface) {
+    try {
+      const response = await sendMessage({ type: 'pqsb:set-display-mode', mode: 'popup' });
+      if (!response?.ok) throw new Error(response?.error || 'Could not switch to popup mode.');
+    } catch (error) {
+      console.error('Could not switch Poqum Wallet to popup mode.', error);
+      showBalanceStatus('Could not switch to popup mode. Try again.');
+    }
+    return;
+  }
   if (!chrome.sidePanel?.open) {
     showBalanceStatus('Side panel is unavailable in this version of Chrome.');
     return;
   }
   try {
+    const response = await sendMessage({ type: 'pqsb:set-display-mode', mode: 'sidepanel' });
+    if (!response?.ok) throw new Error(response?.error || 'Could not set side panel mode.');
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab?.windowId) throw new Error('Could not find the active browser window.');
     await chrome.sidePanel.open({ windowId: tab.windowId });
