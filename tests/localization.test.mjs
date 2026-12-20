@@ -352,6 +352,11 @@ test('language buttons stay keyboard reachable and locale changes refresh histor
   const localization = await readFile(new URL('../src/localization.js', import.meta.url), 'utf8');
   assert.match(localization, /localeCommitQueue/);
   assert.match(localization, /request !== localeRequestSequence/);
+  assert.match(localization, /type: 'pqsb:set-language'/);
+  assert.match(localization, /type: 'pqsb:restore-language-if-current'/);
+  const worker = await readFile(new URL('../src/worker.js', import.meta.url), 'utf8');
+  assert.match(worker, /localePreferenceCoordinator\.commit\(message\.locale\)/);
+  assert.match(worker, /localePreferenceCoordinator\.restoreIfCurrent\(message\.expectedLocale, message\.restoreLocale\)/);
   assert.match(popup, /groups\.setAttribute\('data-no-localize', ''\)/);
   assert.match(popup, /recipientAddress\.setAttribute\('data-no-localize', ''\)/);
 });

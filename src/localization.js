@@ -1,4 +1,6 @@
-export const LANGUAGE_KEY = 'pq-wallet-language-v1';
+import { LANGUAGE_PREFERENCE_KEY } from './locale-preference.js';
+
+export const LANGUAGE_KEY = LANGUAGE_PREFERENCE_KEY;
 export const SUPPORTED_LOCALES = ['en', 'fr', 'es', 'ru', 'ja', 'zh-TW'];
 
 const localeNames = {
@@ -117,6 +119,28 @@ async function loadMessages(locale, runtime) {
   return response.json();
 }
 
+async function saveLocalePreference(locale, storage, runtime) {
+  if (typeof runtime?.sendMessage === 'function') {
+    const response = await runtime.sendMessage({ type: 'pqsb:set-language', locale });
+    if (!response?.ok) throw new Error(response?.error || 'Could not save the selected language.');
+    return;
+  }
+  await storage?.set({ [LANGUAGE_KEY]: locale });
+}
+
+async function restoreLocalePreferenceIfCurrent(expectedLocale, restoreLocale, storage, runtime) {
+  if (typeof runtime?.sendMessage === 'function') {
+    const response = await runtime.sendMessage({
+      type: 'pqsb:restore-language-if-current', expectedLocale, restoreLocale,
+    });
+    if (!response?.ok) throw new Error(response?.error || 'Could not restore the selected language.');
+    return;
+  }
+  if (!storage?.get || !storage?.set) return;
+  const current = await storage.get(LANGUAGE_KEY);
+  if (current?.[LANGUAGE_KEY] === expectedLocale) await storage.set({ [LANGUAGE_KEY]: restoreLocale });
+}
+
 export async function initializeLocalization({ document = globalThis.document, storage = globalThis.chrome?.storage?.local, runtime = globalThis.chrome?.runtime } = {}) {
   let storedLocale = 'en';
   try { storedLocale = (await storage?.get(LANGUAGE_KEY))?.[LANGUAGE_KEY] || 'en'; } catch {}
@@ -141,13 +165,8 @@ export async function initializeLocalization({ document = globalThis.document, s
           const rollback = localeCommitQueue.catch(() => {}).then(async () => {
             if (request !== localeRequestSequence) return;
             const staleWrite = supersededLocaleWrite;
-            if (!staleWrite || staleWrite.request >= request || !storage?.get || !storage?.set) return;
-            const current = await storage.get(LANGUAGE_KEY);
-            if (current?.[LANGUAGE_KEY] !== staleWrite.locale) {
-              if (supersededLocaleWrite === staleWrite) supersededLocaleWrite = null;
-              return;
-            }
-            await storage.set({ [LANGUAGE_KEY]: staleWrite.restoreLocale });
+            if (!staleWrite || staleWrite.request >= request) return;
+            await restoreLocalePreferenceIfCurrent(staleWrite.locale, staleWrite.restoreLocale, storage, runtime);
             if (supersededLocaleWrite === staleWrite) supersededLocaleWrite = null;
           });
           localeCommitQueue = rollback.catch(() => {});
@@ -157,7 +176,7 @@ export async function initializeLocalization({ document = globalThis.document, s
       }
       const commit = localeCommitQueue.then(async () => {
         if (request !== localeRequestSequence) return false;
-        await storage?.set({ [LANGUAGE_KEY]: locale });
+        await saveLocalePreference(locale, storage, runtime);
         if (request !== localeRequestSequence) {
           if (storage?.get && storage?.set) supersededLocaleWrite = { locale, restoreLocale: activeLocale, request };
           return false;

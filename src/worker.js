@@ -9,6 +9,7 @@ import { signedDappPaymentCommitmentState } from './dapp-payment-commitment-stat
 import { bindPendingDappConnection, isActivePendingDappRequest, isPendingDappRequestForConnection, matchesPendingDappConnectionCancellation } from './dapp-pending-state.js';
 import { DERIVATION_VERSION, deriveVaultEntropy, keyringFormat, normalizeRecoveryPhrase, seedFromRecoveryPhrase, signIdentityMessage } from './keyring.js';
 import { applyWalletDisplayMode, createDisplayModeQueue, WALLET_DISPLAY_MODE_KEY } from './display-mode.js';
+import { createLocalePreferenceCoordinator } from './locale-preference.js';
 
 let corePromise;
 let lockWriteQueue = Promise.resolve();
@@ -82,6 +83,7 @@ const pendingDappMaps = {
 };
 
 const enqueueDisplayModeChange = createDisplayModeQueue();
+const localePreferenceCoordinator = createLocalePreferenceCoordinator(chrome.storage.local);
 function setWalletDisplayMode(mode) {
   return enqueueDisplayModeChange(async () => {
     await walletDisplayModeReady;
@@ -2346,6 +2348,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return false;
   const task = message?.type === 'pqsb:set-display-mode'
     ? setWalletDisplayMode(message.mode)
+    : message?.type === 'pqsb:set-language' && typeof message.locale === 'string'
+      ? localePreferenceCoordinator.commit(message.locale)
+    : message?.type === 'pqsb:restore-language-if-current'
+      && typeof message.expectedLocale === 'string'
+      && typeof message.restoreLocale === 'string'
+      ? localePreferenceCoordinator.restoreIfCurrent(message.expectedLocale, message.restoreLocale)
     : message?.type === 'pqsb:dapp-connect'
     ? requestDappConnection(message, sender)
     : message?.type === 'pqsb:dapp-get-connection'
