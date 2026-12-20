@@ -36,7 +36,20 @@ export async function applyWalletDisplayMode(mode, { storage, action, sidePanel,
     await storage?.set({ [WALLET_DISPLAY_MODE_KEY]: mode });
   } catch (error) {
     if (mode !== previousMode) {
-      try { await configure(previousMode); } catch { /* Keep the original error; a later worker restore can retry. */ }
+      const rollbackSteps = previousMode === 'sidepanel'
+        ? [
+            () => action.setPopup({ popup: '' }),
+            () => sidePanel.setOptions({ enabled: true }),
+            () => sidePanel.setPanelBehavior({ openPanelOnActionClick: true }),
+          ]
+        : [
+            () => sidePanel.setPanelBehavior({ openPanelOnActionClick: false }),
+            () => sidePanel.setOptions({ enabled: false }),
+            () => action.setPopup({ popup: 'popup.html' }),
+          ];
+      for (const rollback of rollbackSteps) {
+        try { await rollback(); } catch { /* Continue restoring other browser settings; keep the original error. */ }
+      }
     }
     throw error;
   }

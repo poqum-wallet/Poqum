@@ -102,6 +102,36 @@ test('a failed side panel setup restores the previous popup configuration', asyn
   assert.deepEqual(calls, ['popup:', 'options:true', 'behavior:false', 'options:false', 'popup:popup.html']);
 });
 
+test('a failed rollback step does not prevent restoring the action popup', async () => {
+  const calls = [];
+  const apis = {
+    storage: {
+      get: async () => ({ [WALLET_DISPLAY_MODE_KEY]: 'popup' }),
+      set: async (value) => calls.push(`storage:${value[WALLET_DISPLAY_MODE_KEY]}`),
+    },
+    action: { setPopup: async ({ popup }) => calls.push(`popup:${popup}`) },
+    sidePanel: {
+      setOptions: async ({ enabled }) => {
+        calls.push(`options:${enabled}`);
+        if (enabled) throw new Error('Side panel setup was rejected');
+      },
+      setPanelBehavior: async ({ openPanelOnActionClick }) => {
+        calls.push(`behavior:${openPanelOnActionClick}`);
+        if (!openPanelOnActionClick) throw new Error('Popup rollback behavior was rejected');
+      },
+    },
+  };
+
+  await assert.rejects(applyWalletDisplayMode('sidepanel', apis), /Side panel setup was rejected/);
+  assert.deepEqual(calls, [
+    'popup:',
+    'options:true',
+    'behavior:false',
+    'options:false',
+    'popup:popup.html',
+  ]);
+});
+
 test('the menu switches both directions and the worker restores the saved mode', async () => {
   const popup = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
   const worker = await readFile(new URL('../src/worker.js', import.meta.url), 'utf8');
