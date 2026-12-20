@@ -1,5 +1,12 @@
 # Poqum Wallet
 
+[![License](https://img.shields.io/github/license/poqum-wallet/Poqum?label=License)](LICENSE)
+[![Extension CI](https://github.com/poqum-wallet/Poqum/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/poqum-wallet/Poqum/actions/workflows/release.yml)
+[![Latest release](https://img.shields.io/github/v/release/poqum-wallet/Poqum?label=Latest%20release)](https://github.com/poqum-wallet/Poqum/releases/latest)
+[![Bitcoin networks](https://img.shields.io/badge/Bitcoin-Mainnet%20%7C%20Testnet%204-f7931a?logo=bitcoin&logoColor=white)](#supported-networks)
+[![Chrome extension](https://img.shields.io/badge/Chrome-Extension-4285f4?logo=googlechrome&logoColor=white)](#install-in-chrome)
+[![Firefox Add-on](https://img.shields.io/amo/v/poqum-wallet?label=Firefox%20Add-on&logo=firefoxbrowser)](https://addons.mozilla.org/en-US/firefox/addon/poqum-wallet/)
+
 Poqum Wallet is a browser extension for creating and managing **Post-Quantum
 Bitcoin Vaults**. It uses PQSB signatures and includes a Rust engine compiled
 to WebAssembly.
