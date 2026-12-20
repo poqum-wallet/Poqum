@@ -1,5 +1,8 @@
 import { generateMnemonic, wordlist } from './src/bip39.js';
 import { seedFromRecoveryPhrase } from './src/keyring.js';
+import { initializeLocalization } from './src/localization.js';
+
+const localization = await initializeLocalization();
 
 const STEP_NAMES = ['Welcome', 'Password', 'Truths', 'Phrase', 'Verify', 'Ready'];
 const IMPORT_STEP_NAMES = ['Welcome', 'Import', 'Password', 'Restore', 'Ready'];
@@ -54,7 +57,7 @@ function renderStepNav(activeStep, names = STEP_NAMES) {
     const number = document.createElement('span');
     number.textContent = `0${index + 1}`;
     const label = document.createElement('span');
-    label.textContent = name;
+    label.textContent = localization.t(name);
     item.append(number, label);
     return item;
   }));
@@ -68,12 +71,19 @@ function showStep(index) {
   const importIndex = index === 5 ? 4 : index === 1 ? 2 : 3;
   renderStepNav(importFlow ? importIndex : index, importFlow ? IMPORT_STEP_NAMES : STEP_NAMES);
   if (index === 5) {
-    byId('ready-eyebrow').textContent = importFlow ? '05 — Ready' : '06 — Ready';
-    byId('ready-title-leading').textContent = importFlow ? 'Welcome' : 'You’re';
-    byId('ready-title-em').textContent = importFlow ? 'back.' : 'in.';
-    byId('ready-subtitle').textContent = importFlow
+    byId('ready-eyebrow').textContent = localization.t(importFlow ? '05 — Ready' : '06 — Ready');
+    if (importFlow) {
+      const restoredTitle = localization.t('Welcome back.');
+      const splitAt = restoredTitle.lastIndexOf(' ');
+      byId('ready-title-leading').textContent = splitAt < 0 ? '' : restoredTitle.slice(0, splitAt);
+      byId('ready-title-em').textContent = splitAt < 0 ? restoredTitle : restoredTitle.slice(splitAt + 1);
+    } else {
+      byId('ready-title-leading').textContent = 'You’re';
+      byId('ready-title-em').textContent = 'in.';
+    }
+    byId('ready-subtitle').textContent = localization.t(importFlow
       ? 'Your wallet is restored with your recovered keys and saved vaults. Pin Poqum Wallet to your toolbar so it’s always one click away.'
-      : 'Your wallet is created and your phrase is backed up. Pin Poqum Wallet to your toolbar so it’s always one click away.';
+      : 'Your wallet is created and your phrase is backed up. Pin Poqum Wallet to your toolbar so it’s always one click away.');
   }
   byId(screens[index]).scrollIntoView({ block: 'nearest' });
   window.scrollTo({ top: 0, behavior: 'auto' });

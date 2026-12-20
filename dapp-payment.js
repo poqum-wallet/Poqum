@@ -1,6 +1,12 @@
 import { isValidSegwitAddress } from './src/bitcoin-address.js';
 import { chooseDappPaymentInputs } from './src/dapp-payment-planner.js';
 import { randomIntegerBelow } from './src/secure-random.js';
+import { initializeLocalization } from './src/localization.js';
+
+let localization = { t: (message) => message };
+const localizationReady = initializeLocalization().then((instance) => {
+  if (instance?.t) localization = instance;
+});
 
 const byId = (id) => document.getElementById(id);
 const requestId = new URLSearchParams(location.search).get('request');
@@ -254,7 +260,7 @@ function showSearching(activeSpend) {
   byId('success-panel').hidden = true;
   byId('progress-panel').hidden = false;
   byId('progress-title').textContent = 'Signing your payment';
-  byId('progress-message').textContent = `${siteHost} asks you to sign a payment.`;
+  byId('progress-message').textContent = localization.t('{site} asks you to sign a payment.', { site: siteHost });
   byId('progress-amount').textContent = `${activeSpend.recipientSats.toLocaleString()} sats`;
   byId('progress-recipient').textContent = compactAddress(activeSpend.destination);
   byId('progress-recipient').title = activeSpend.destination;
@@ -441,7 +447,7 @@ async function cancelSigning() {
   cancelRequested = true;
   stopProgressTimer();
   byId('cancel-search-button').disabled = true;
-  byId('cancel-search-button').textContent = 'Cancelling…';
+  byId('cancel-search-button').textContent = localization.t('Cancelling…');
   try {
     await send({ type: 'pqsb:dapp-payment-reject', requestId });
     window.close();
@@ -493,7 +499,7 @@ async function initialize() {
   byId('site-name').textContent = site.hostname.replace(/^www\./i, '');
   byId('site-origin').textContent = details.origin;
   byId('site-mark').textContent = site.hostname.replace(/^www\./i, '').charAt(0).toUpperCase() || '?';
-  byId('request-description').textContent = `${siteHost} asks you to sign a payment.`;
+  byId('request-description').textContent = localization.t('{site} asks you to sign a payment.', { site: siteHost });
   byId('amount-sats').textContent = details.amountSats.toLocaleString();
   byId('amount-coin').textContent = `≈ ${coinAmount(details.amountSats, details.networkId)}`;
   const addressParts = details.address.match(/.{1,4}/g) || [details.address];
@@ -581,7 +587,7 @@ byId('unlock-password-visibility').addEventListener('click', () => {
 });
 byId('close-button').addEventListener('click', () => window.close());
 
-initialize().catch((error) => {
+localizationReady.then(() => initialize()).catch((error) => {
   showReviewError(error instanceof Error ? error.message : 'Could not load this payment request.', false);
   byId('approve-button').hidden = true;
 });

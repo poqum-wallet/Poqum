@@ -8,6 +8,8 @@ import { createDappConnectionWriteQueue } from './dapp-connection-queue.js';
 import { signedDappPaymentCommitmentState } from './dapp-payment-commitment-state.js';
 import { bindPendingDappConnection, isActivePendingDappRequest, isPendingDappRequestForConnection, matchesPendingDappConnectionCancellation } from './dapp-pending-state.js';
 import { DERIVATION_VERSION, deriveVaultEntropy, keyringFormat, normalizeRecoveryPhrase, seedFromRecoveryPhrase, signIdentityMessage } from './keyring.js';
+import { applyWalletDisplayMode, createDisplayModeQueue, WALLET_DISPLAY_MODE_KEY } from './display-mode.js';
+import { createLocalePreferenceCoordinator } from './locale-preference.js';
 
 let corePromise;
 let lockWriteQueue = Promise.resolve();
@@ -79,6 +81,38 @@ const pendingDappMaps = {
   message: pendingDappMessages,
   payment: pendingDappPayments,
 };
+
+const enqueueDisplayModeChange = createDisplayModeQueue();
+const localePreferenceCoordinator = createLocalePreferenceCoordinator(chrome.storage.local);
+function setWalletDisplayMode(mode) {
+  return enqueueDisplayModeChange(async () => {
+    await walletDisplayModeReady;
+    await applyWalletDisplayMode(mode, {
+      storage: chrome.storage.local,
+      action: chrome.action,
+      sidePanel: chrome.sidePanel,
+    });
+    return { mode };
+  });
+}
+
+let walletDisplayModeReady = Promise.resolve();
+if (chrome.sidePanel && chrome.action?.setPopup) {
+  walletDisplayModeReady = chrome.storage.local.get(WALLET_DISPLAY_MODE_KEY).then((stored) => {
+    const mode = stored[WALLET_DISPLAY_MODE_KEY] === 'sidepanel' ? 'sidepanel' : 'popup';
+    return applyWalletDisplayMode(mode, {
+      storage: chrome.storage.local,
+      action: chrome.action,
+      sidePanel: chrome.sidePanel,
+      previousMode: 'popup',
+    }).catch(async (error) => {
+      if (mode === 'sidepanel') await chrome.storage.local.set({ [WALLET_DISPLAY_MODE_KEY]: 'popup' }).catch(() => {});
+      throw error;
+    });
+  }).catch((error) => {
+    console.warn('Could not restore the wallet display mode.', error);
+  });
+}
 
 function waitForPendingDappRequest(pending) {
   if (pending.response) return pending.response;
@@ -2312,7 +2346,16 @@ async function updateLockState(message) {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return false;
-  const task = message?.type === 'pqsb:dapp-connect'
+  const task = message?.type === 'pqsb:set-display-mode'
+    ? setWalletDisplayMode(message.mode)
+    : message?.type === 'pqsb:set-language' && typeof message.locale === 'string'
+      ? localePreferenceCoordinator.commit(message.locale)
+    : message?.type === 'pqsb:restore-language-if-current'
+      && typeof message.expectedLocale === 'string'
+      && typeof message.restoreLocale === 'string'
+      && typeof message.expectedCommitId === 'string'
+      ? localePreferenceCoordinator.restoreIfCurrent(message.expectedLocale, message.restoreLocale, message.expectedCommitId)
+    : message?.type === 'pqsb:dapp-connect'
     ? requestDappConnection(message, sender)
     : message?.type === 'pqsb:dapp-get-connection'
       ? getDappConnection(sender)
