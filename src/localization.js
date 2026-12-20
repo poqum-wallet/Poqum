@@ -135,11 +135,25 @@ async function restoreLocalePreferenceIfCurrent(expectedLocale, restoreLocale, e
       type: 'pqsb:restore-language-if-current', expectedLocale, restoreLocale, expectedCommitId,
     });
     if (!response?.ok) throw new Error(response?.error || 'Could not restore the selected language.');
-    return;
+    return response.restored === true;
   }
-  if (!storage?.get || !storage?.set) return;
+  if (!storage?.get || !storage?.set) return false;
   const current = await storage.get(LANGUAGE_KEY);
-  if (current?.[LANGUAGE_KEY] === expectedLocale) await storage.set({ [LANGUAGE_KEY]: restoreLocale });
+  if (current?.[LANGUAGE_KEY] !== expectedLocale) return false;
+  await storage.set({ [LANGUAGE_KEY]: restoreLocale });
+  return true;
+}
+
+async function rollbackSupersededLocaleWrite(request, storage, runtime) {
+  if (request !== localeRequestSequence) return;
+  const staleWrite = supersededLocaleWrite;
+  if (!staleWrite || staleWrite.request >= request) return;
+  try {
+    await restoreLocalePreferenceIfCurrent(staleWrite.locale, staleWrite.restoreLocale, staleWrite.commitId, storage, runtime);
+    if (supersededLocaleWrite === staleWrite) supersededLocaleWrite = null;
+  } catch {
+    // Keep the original load or save error; a later selection may retry this rollback.
+  }
 }
 
 export async function initializeLocalization({ document = globalThis.document, storage = globalThis.chrome?.storage?.local, runtime = globalThis.chrome?.runtime } = {}) {
@@ -164,11 +178,7 @@ export async function initializeLocalization({ document = globalThis.document, s
       } catch (error) {
         if (request === localeRequestSequence) {
           const rollback = localeCommitQueue.catch(() => {}).then(async () => {
-            if (request !== localeRequestSequence) return;
-            const staleWrite = supersededLocaleWrite;
-            if (!staleWrite || staleWrite.request >= request) return;
-            await restoreLocalePreferenceIfCurrent(staleWrite.locale, staleWrite.restoreLocale, staleWrite.commitId, storage, runtime);
-            if (supersededLocaleWrite === staleWrite) supersededLocaleWrite = null;
+            await rollbackSupersededLocaleWrite(request, storage, runtime);
           });
           localeCommitQueue = rollback.catch(() => {});
           await rollback;
@@ -177,7 +187,13 @@ export async function initializeLocalization({ document = globalThis.document, s
       }
       const commit = localeCommitQueue.then(async () => {
         if (request !== localeRequestSequence) return false;
-        const savedPreference = await saveLocalePreference(locale, storage, runtime);
+        let savedPreference;
+        try {
+          savedPreference = await saveLocalePreference(locale, storage, runtime);
+        } catch (error) {
+          await rollbackSupersededLocaleWrite(request, storage, runtime);
+          throw error;
+        }
         if (request !== localeRequestSequence) {
           supersededLocaleWrite = { locale, restoreLocale: activeLocale, request, commitId: savedPreference.commitId };
           return false;

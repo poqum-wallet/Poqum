@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { LANGUAGE_KEY, SUPPORTED_LOCALES, initializeLocalization, translateMessage } from '../src/localization.js';
-import { createLocalePreferenceCoordinator, LANGUAGE_PREFERENCE_KEY } from '../src/locale-preference.js';
+import { createLocalePreferenceCoordinator, LANGUAGE_PREFERENCE_COMMIT_KEY, LANGUAGE_PREFERENCE_KEY } from '../src/locale-preference.js';
 
 const readLocale = async (locale) => JSON.parse(await readFile(new URL(`../language/${locale}.json`, import.meta.url), 'utf8'));
 
@@ -486,20 +486,20 @@ test('message-backed superseded locale writes retain rollback ownership without 
   const descriptors = new Map(['Node', 'NodeFilter', 'MutationObserver', 'fetch'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   const root = { nodeType: 1, lang: '', closest: () => null };
   const document = { nodeType: 9, documentElement: root, createTreeWalker: () => ({ nextNode: () => false }) };
-  let storedLocale = 'en';
+  const stored = { [LANGUAGE_PREFERENCE_KEY]: 'en' };
   let markFrenchWriteStarted;
   let releaseFrenchWrite;
   const frenchWriteStarted = new Promise((resolve) => { markFrenchWriteStarted = resolve; });
   const frenchWriteGate = new Promise((resolve) => { releaseFrenchWrite = resolve; });
   const storage = {
-    get: async () => ({ [LANGUAGE_PREFERENCE_KEY]: storedLocale }),
+    get: async () => ({ ...stored }),
     set: async (value) => {
       const locale = value[LANGUAGE_PREFERENCE_KEY];
       if (locale === 'fr') {
         markFrenchWriteStarted();
         await frenchWriteGate;
       }
-      storedLocale = locale;
+      Object.assign(stored, value);
     },
   };
   const coordinator = createLocalePreferenceCoordinator(storage);
@@ -533,10 +533,74 @@ test('message-backed superseded locale writes retain rollback ownership without 
 
     assert.equal(await french, false);
     assert.match((await japanese).message, /Japanese catalog unavailable/);
-    assert.equal(storedLocale, 'en');
+    assert.equal(stored[LANGUAGE_PREFERENCE_KEY], 'en');
+    assert.equal(typeof stored[LANGUAGE_PREFERENCE_COMMIT_KEY], 'string');
     assert.equal(messages[0].type, 'pqsb:set-language');
     assert.equal(messages[1].type, 'pqsb:restore-language-if-current');
     assert.equal(typeof messages[1].expectedCommitId, 'string');
+  } finally {
+    for (const [key, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  }
+});
+
+test('a failed newer locale save rolls back an earlier superseded write', async () => {
+  const descriptors = new Map(['Node', 'NodeFilter', 'MutationObserver', 'fetch'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  const root = { nodeType: 1, lang: '', closest: () => null };
+  const document = { nodeType: 9, documentElement: root, createTreeWalker: () => ({ nextNode: () => false }) };
+  const stored = { [LANGUAGE_PREFERENCE_KEY]: 'en' };
+  let markFrenchWriteStarted;
+  let releaseFrenchWrite;
+  const frenchWriteStarted = new Promise((resolve) => { markFrenchWriteStarted = resolve; });
+  const frenchWriteGate = new Promise((resolve) => { releaseFrenchWrite = resolve; });
+  const storage = {
+    get: async () => ({ ...stored }),
+    set: async (value) => {
+      const locale = value[LANGUAGE_PREFERENCE_KEY];
+      if (locale === 'fr') {
+        markFrenchWriteStarted();
+        await frenchWriteGate;
+      }
+      if (locale === 'ja') throw new Error('Japanese preference could not be saved');
+      Object.assign(stored, value);
+    },
+  };
+  const coordinator = createLocalePreferenceCoordinator(storage);
+  const messages = [];
+  const runtime = {
+    getURL: (path) => path,
+    async sendMessage(message) {
+      messages.push(message);
+      if (message.type === 'pqsb:set-language') return { ok: true, ...(await coordinator.commit(message.locale)) };
+      if (message.type === 'pqsb:restore-language-if-current') {
+        return { ok: true, ...(await coordinator.restoreIfCurrent(message.expectedLocale, message.restoreLocale, message.expectedCommitId)) };
+      }
+      return { ok: false, error: 'Unexpected localization message.' };
+    },
+  };
+  try {
+    globalThis.Node = { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_NODE: 9 };
+    globalThis.NodeFilter = { SHOW_ELEMENT: 1, SHOW_TEXT: 4 };
+    globalThis.MutationObserver = class { observe() {} disconnect() {} };
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({}) });
+    const isolatedLocalization = await import('../src/localization.js?failed-message-backed-save');
+    const localization = await isolatedLocalization.initializeLocalization({ document, runtime });
+    const french = localization.setLocale('fr');
+    await frenchWriteStarted;
+    const japanese = localization.setLocale('ja');
+    releaseFrenchWrite();
+
+    assert.equal(await french, false);
+    await assert.rejects(japanese, /Japanese preference could not be saved/);
+    assert.equal(stored[LANGUAGE_PREFERENCE_KEY], 'en');
+    assert.equal(typeof stored[LANGUAGE_PREFERENCE_COMMIT_KEY], 'string');
+    assert.deepEqual(messages.map(({ type }) => type), [
+      'pqsb:set-language',
+      'pqsb:set-language',
+      'pqsb:restore-language-if-current',
+    ]);
   } finally {
     for (const [key, descriptor] of descriptors) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
