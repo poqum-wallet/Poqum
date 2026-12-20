@@ -2353,7 +2353,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     : message?.type === 'pqsb:restore-language-if-current'
       && typeof message.expectedLocale === 'string'
       && typeof message.restoreLocale === 'string'
-      ? localePreferenceCoordinator.restoreIfCurrent(message.expectedLocale, message.restoreLocale)
+      && typeof message.expectedCommitId === 'string'
+      ? localePreferenceCoordinator.restoreIfCurrent(message.expectedLocale, message.restoreLocale, message.expectedCommitId)
     : message?.type === 'pqsb:dapp-connect'
     ? requestDappConnection(message, sender)
     : message?.type === 'pqsb:dapp-get-connection'

@@ -22,14 +22,15 @@ test('a queued locale commit cannot be overwritten by an earlier rollback', asyn
   };
   const coordinator = createLocalePreferenceCoordinator(storage);
 
-  const rollback = coordinator.restoreIfCurrent('fr', 'en');
+  const french = await coordinator.commit('fr');
+  const rollback = coordinator.restoreIfCurrent('fr', 'en', french.commitId);
   await started;
   const spanishCommit = coordinator.commit('es');
   releaseRead();
 
   assert.deepEqual(await rollback, { restored: true });
-  assert.deepEqual(await spanishCommit, { committed: true });
-  assert.deepEqual(writes, ['en', 'es']);
+  assert.equal((await spanishCommit).committed, true);
+  assert.deepEqual(writes, ['fr', 'en', 'es']);
   assert.equal(storedLocale, 'es');
 });
 
@@ -41,7 +42,23 @@ test('a rollback skips a locale that another surface already committed', async (
   };
   const coordinator = createLocalePreferenceCoordinator(storage);
 
+  const french = await coordinator.commit('fr');
   await coordinator.commit('es');
-  assert.deepEqual(await coordinator.restoreIfCurrent('fr', 'en'), { restored: false });
+  assert.deepEqual(await coordinator.restoreIfCurrent('fr', 'en', french.commitId), { restored: false });
   assert.equal(storedLocale, 'es');
+});
+
+test('a later commit of the same locale cannot be mistaken for the superseded commit', async () => {
+  let storedLocale = 'en';
+  const storage = {
+    get: async () => ({ [LANGUAGE_PREFERENCE_KEY]: storedLocale }),
+    set: async (value) => { storedLocale = value[LANGUAGE_PREFERENCE_KEY]; },
+  };
+  const coordinator = createLocalePreferenceCoordinator(storage);
+
+  const supersededFrench = await coordinator.commit('fr');
+  const currentFrench = await coordinator.commit('fr');
+  assert.notEqual(currentFrench.commitId, supersededFrench.commitId);
+  assert.deepEqual(await coordinator.restoreIfCurrent('fr', 'en', supersededFrench.commitId), { restored: false });
+  assert.equal(storedLocale, 'fr');
 });

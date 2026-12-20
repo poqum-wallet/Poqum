@@ -123,15 +123,16 @@ async function saveLocalePreference(locale, storage, runtime) {
   if (typeof runtime?.sendMessage === 'function') {
     const response = await runtime.sendMessage({ type: 'pqsb:set-language', locale });
     if (!response?.ok) throw new Error(response?.error || 'Could not save the selected language.');
-    return;
+    return { commitId: response.commitId };
   }
   await storage?.set({ [LANGUAGE_KEY]: locale });
+  return { commitId: null };
 }
 
-async function restoreLocalePreferenceIfCurrent(expectedLocale, restoreLocale, storage, runtime) {
+async function restoreLocalePreferenceIfCurrent(expectedLocale, restoreLocale, expectedCommitId, storage, runtime) {
   if (typeof runtime?.sendMessage === 'function') {
     const response = await runtime.sendMessage({
-      type: 'pqsb:restore-language-if-current', expectedLocale, restoreLocale,
+      type: 'pqsb:restore-language-if-current', expectedLocale, restoreLocale, expectedCommitId,
     });
     if (!response?.ok) throw new Error(response?.error || 'Could not restore the selected language.');
     return;
@@ -166,7 +167,7 @@ export async function initializeLocalization({ document = globalThis.document, s
             if (request !== localeRequestSequence) return;
             const staleWrite = supersededLocaleWrite;
             if (!staleWrite || staleWrite.request >= request) return;
-            await restoreLocalePreferenceIfCurrent(staleWrite.locale, staleWrite.restoreLocale, storage, runtime);
+            await restoreLocalePreferenceIfCurrent(staleWrite.locale, staleWrite.restoreLocale, staleWrite.commitId, storage, runtime);
             if (supersededLocaleWrite === staleWrite) supersededLocaleWrite = null;
           });
           localeCommitQueue = rollback.catch(() => {});
@@ -176,9 +177,9 @@ export async function initializeLocalization({ document = globalThis.document, s
       }
       const commit = localeCommitQueue.then(async () => {
         if (request !== localeRequestSequence) return false;
-        await saveLocalePreference(locale, storage, runtime);
+        const savedPreference = await saveLocalePreference(locale, storage, runtime);
         if (request !== localeRequestSequence) {
-          if (storage?.get && storage?.set) supersededLocaleWrite = { locale, restoreLocale: activeLocale, request };
+          supersededLocaleWrite = { locale, restoreLocale: activeLocale, request, commitId: savedPreference.commitId };
           return false;
         }
         activeLocale = locale;

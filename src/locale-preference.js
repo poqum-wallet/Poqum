@@ -2,6 +2,7 @@ export const LANGUAGE_PREFERENCE_KEY = 'pq-wallet-language-v1';
 
 export function createLocalePreferenceCoordinator(storage) {
   let queue = Promise.resolve();
+  let latestCommitId = null;
   const enqueue = (operation) => {
     const task = queue.catch(() => {}).then(operation);
     queue = task;
@@ -12,14 +13,17 @@ export function createLocalePreferenceCoordinator(storage) {
     commit(locale) {
       return enqueue(async () => {
         await storage.set({ [LANGUAGE_PREFERENCE_KEY]: locale });
-        return { committed: true };
+        latestCommitId = crypto.randomUUID();
+        return { committed: true, commitId: latestCommitId };
       });
     },
-    restoreIfCurrent(expectedLocale, restoreLocale) {
+    restoreIfCurrent(expectedLocale, restoreLocale, expectedCommitId) {
       return enqueue(async () => {
+        if (!expectedCommitId || latestCommitId !== expectedCommitId) return { restored: false };
         const current = await storage.get(LANGUAGE_PREFERENCE_KEY);
         if (current?.[LANGUAGE_PREFERENCE_KEY] !== expectedLocale) return { restored: false };
         await storage.set({ [LANGUAGE_PREFERENCE_KEY]: restoreLocale });
+        latestCommitId = crypto.randomUUID();
         return { restored: true };
       });
     },
