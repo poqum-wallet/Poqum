@@ -1,6 +1,7 @@
 # Poqum Wallet
 
-[![License](https://img.shields.io/github/license/poqum-wallet/Poqum?label=License)](LICENSE)
+[![Primary license: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
+[![PQSB portions: MIT](https://img.shields.io/badge/PQSB%20portions-MIT-green)](LICENSE-PQSB)
 [![Extension CI](https://github.com/poqum-wallet/Poqum/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/poqum-wallet/Poqum/actions/workflows/release.yml)
 [![Latest release](https://img.shields.io/github/v/release/poqum-wallet/Poqum?label=Latest%20release)](https://github.com/poqum-wallet/Poqum/releases/latest)
 [![Bitcoin networks](https://img.shields.io/badge/Bitcoin-Mainnet%20%7C%20Testnet%204-f7931a?logo=bitcoin&logoColor=white)](#supported-networks)
