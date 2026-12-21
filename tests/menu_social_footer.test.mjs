@@ -35,6 +35,9 @@ test('menu routes social links into Help & about while keeping Lock fixed below 
   assert.match(css, /\.drawer-subpage-header\{display:grid;grid-template-columns:40px minmax\(0,1fr\) 40px/);
   assert.match(css, /\.drawer-subpage-header strong\{grid-column:2;justify-self:center;text-align:center/);
   assert.match(css, /\.help-about-links a\{[^}]*font-size:15px;[^}]*font-weight:500/);
+  assert.match(css, /\.help-about-links a\{height:56px;min-height:56px/);
+  assert.match(css, /\.help-about-links a>svg:first-child\{width:20px;height:20px;flex:none/);
+  assert.match(css, /\.help-about-links \.help-about-external\{width:18px;height:18px/);
   assert.match(css, /\.help-about-social\{[^}]*margin-top:6px/);
   assert.match(css, /#settings-menu-home>#lock-wallet-menu\{flex:none;margin-top:8px\}/);
   assert.match(js, /byId\('help-about-version'\)\.textContent = `Version \$\{chrome\.runtime\.getManifest\(\)\.version\}`;/);
