@@ -5,6 +5,7 @@ import struct
 from .script import sha256d
 
 ALL = 0x01
+ANYONECANPAY = 0x80
 SEQ_NO_RELATIVE = 0x80000000          # bit 31 of the sequence number: no relative time lock
 
 
@@ -35,6 +36,7 @@ class Input:
 class Tx:
     def __init__(self, version=2, locktime=0):
         self.version, self.locktime = version, locktime
+        self.sighash_type = ALL
         self.inputs, self.outputs = [], []           # outputs: (value in sats, scriptPubKey)
 
     def serialize(self, witness=True):
@@ -75,14 +77,24 @@ class Tx:
         """script_code: already with FindAndDelete applied and OP_CODESEPARATORs left out."""
         return int.from_bytes(sha256d(self.legacy_preimage(index, script_code)), 'big')
 
-    # ---- the BIP 143 digest, type ALL
+    # ---- the BIP 143 digest
     def bip143_preimage(self, index, script_code, amount):
         i = self.inputs[index]
-        prevouts = sha256d(b''.join(x.outpoint() for x in self.inputs))
-        sequences = sha256d(b''.join(struct.pack('<I', x.sequence) for x in self.inputs))
-        outs = sha256d(self.outputs_bytes())
+        base_type = self.sighash_type & 0x1f
+        anyone_can_pay = bool(self.sighash_type & ANYONECANPAY)
+        prevouts = bytes(32) if anyone_can_pay else sha256d(b''.join(x.outpoint() for x in self.inputs))
+        sequences = (bytes(32) if anyone_can_pay or base_type in (2, 3)
+                     else sha256d(b''.join(struct.pack('<I', x.sequence) for x in self.inputs)))
+        if base_type == ALL:
+            outs = sha256d(self.outputs_bytes())
+        elif base_type == 3 and index < len(self.outputs):
+            value, script = self.outputs[index]
+            outs = sha256d(struct.pack('<q', value) + varint(len(script)) + script)
+        else:
+            outs = bytes(32)
         return (struct.pack('<i', self.version) + prevouts + sequences + i.outpoint() + varint(len(script_code))
-                + script_code + struct.pack('<qI', amount, i.sequence) + outs + struct.pack('<II', self.locktime, ALL))
+                + script_code + struct.pack('<qI', amount, i.sequence) + outs
+                + struct.pack('<II', self.locktime, self.sighash_type))
 
     def bip143_digest(self, index, script_code, amount):
         return int.from_bytes(sha256d(self.bip143_preimage(index, script_code, amount)), 'big')

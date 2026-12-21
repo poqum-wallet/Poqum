@@ -33,11 +33,12 @@ LOCKTIME_START, LOCKTIME_COUNT = 500_000_000, 1 << 29       # times in 1985 to 2
 
 
 class Lock:
-    def __init__(self, scalars, key, limits=LIMITS):
+    def __init__(self, scalars, key, limits=LIMITS, sighash_type=1):
         """scalars: the N secret second numbers s_j, entry j at index j - 1. key: the ordinary private key."""
         self.s, self.key, self.D = list(scalars), key, tuple(limits)
+        self.sighash_type = sighash_type
         self.n, self.h = len(self.s), len(self.D)
-        self.openings = [ecc.der(pr.r, s) for s in self.s]
+        self.openings = [ecc.der(pr.r, s, sighash_type) for s in self.s]
         self.coms = [hash160(o) for o in self.openings]
         self.pub = ecc.compress(ecc.mul(key))
         self.build()

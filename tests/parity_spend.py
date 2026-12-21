@@ -21,7 +21,7 @@ sys.path.insert(0, str(REFERENCE))
 from qsb2 import p2wsh_pins  # noqa: E402
 from qsb2 import ecc  # noqa: E402
 from qsb2.script import hash160  # noqa: E402
-from qsb2.tx import Input, Tx, script_of_address, segwit_address  # noqa: E402
+from qsb2.tx import Input, Tx, parse_tx, script_of_address, segwit_address  # noqa: E402
 
 funding_txid = "12" * 32
 amount = 100_000
@@ -33,7 +33,9 @@ cases = [
 ]
 for network_id, python_network, destination in cases:
     lock = p2wsh_pins.PinLock.level(80, test=True)
+    assert lock.sighash_type == 0x81 and all(opening[-1] == 0x81 for opening in lock.openings)
     tx = Tx(version=2)
+    tx.sighash_type = 0x81
     tx.inputs.append(Input(funding_txid, 0))
     tx.outputs.append((amount - fee, script_of_address(destination, python_network)))
     solution, python_tries = lock.search(tx, amount, limit=100_000)
@@ -69,9 +71,27 @@ for network_id, python_network, destination in cases:
         raise SystemExit(f"{network_id}: WASM could not sign the Python reference spend: {detail}")
 
     tx.inputs[0].witness = lock.witness(tx, amount, solution)
+    assert tx.inputs[0].witness[0][-1] == tx.sighash_type == 0x81
     expected = tx.serialize().hex()
     if actual["signedTx"] != expected:
-        raise SystemExit(f"{network_id}: WASM signed transaction differs from the Python reference")
+        actual_bytes = bytes.fromhex(actual["signedTx"])
+        expected_bytes = bytes.fromhex(expected)
+        actual_tx = parse_tx(actual_bytes)
+        expected_tx = parse_tx(expected_bytes)
+        witness_differences = [
+            (i, len(left), len(right), left[-4:].hex(), right[-4:].hex())
+            for i, (left, right) in enumerate(zip(actual_tx.inputs[0].witness, expected_tx.inputs[0].witness))
+            if left != right
+        ]
+        mismatch = next((i for i, (left, right) in enumerate(zip(actual_bytes, expected_bytes)) if left != right),
+                        min(len(actual_bytes), len(expected_bytes)))
+        raise SystemExit(f"{network_id}: WASM signed transaction differs from the Python reference at byte {mismatch} "
+                         f"(actual length {len(actual_bytes)}, expected {len(expected_bytes)}; "
+                         f"actual {actual_bytes[mismatch:mismatch + 8].hex()}, "
+                         f"expected {expected_bytes[mismatch:mismatch + 8].hex()}; "
+                         f"witness differences {witness_differences[:3]}; "
+                         f"actual context {actual_bytes[mismatch - 6:mismatch + 10].hex()}, "
+                         f"expected context {expected_bytes[mismatch - 6:mismatch + 10].hex()})")
     if actual["txid"] != tx.txid() or actual["sequence"] != tx.inputs[0].sequence or actual["locktime"] != locktime:
         raise SystemExit(f"{network_id}: WASM transaction metadata differs from the Python reference")
     print(f"ok   {network_id}: test-level signed witness matches Python byte-for-byte ({python_tries} Python search tries)")
