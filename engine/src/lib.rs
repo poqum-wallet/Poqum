@@ -643,13 +643,14 @@ fn parse_lock(
     if lock.get("lock").and_then(Value::as_str) != Some("p2wsh-pins") {
         return Err("not a PQSB P2WSH lock".into());
     }
-    let sighash_type = lock
+    let raw_sighash_type = lock
         .get("sighashType")
         .and_then(Value::as_u64)
-        .ok_or("PQSB lock has no supported signature mode")? as u32;
-    if sighash_type != 0x81 {
+        .ok_or("PQSB lock has no supported signature mode")?;
+    if raw_sighash_type != 0x81 {
         return Err("PQSB lock has an unsupported signature mode".into());
     }
+    let sighash_type = raw_sighash_type as u32;
     let limits = lock
         .get("limits")
         .and_then(Value::as_array)
@@ -744,16 +745,28 @@ fn parse_lock(
     Ok((scalars, key, limits, pins, script, sighash_type))
 }
 
+struct MatchBounds {
+    low: BigUint,
+    high: BigUint,
+}
+
+impl MatchBounds {
+    fn for_limit(exact_len: usize) -> Self {
+        Self {
+            low: BigUint::one() << (8 * (exact_len - 28) - 9),
+            high: (BigUint::one() << (8 * (exact_len - 28) - 1)) - BigUint::one(),
+        }
+    }
+}
+
 fn matches_digest(
     z0: &BigUint,
     z1: &BigUint,
     signed: &[(BigUint, usize, i8)],
-    exact_len: usize,
+    bounds: &MatchBounds,
     order: &BigUint,
 ) -> Vec<(usize, i8)> {
     let delta = mod_sub(z0, z1, order) * 2u8 % order;
-    let low = BigUint::one() << (8 * (exact_len - 28) - 9);
-    let high = (BigUint::one() << (8 * (exact_len - 28) - 1)) - BigUint::one();
     let target = if delta.is_zero() {
         BigUint::zero()
     } else {
@@ -776,7 +789,7 @@ fn matches_digest(
         }
         let t = (delta.clone() + &signed[candidate].0) % order;
         let folded = if t <= order - &t { t } else { order - t };
-        if folded >= low && folded <= high {
+        if folded >= bounds.low && folded <= bounds.high {
             found.push((*index, *sign));
         }
     }
@@ -1149,6 +1162,8 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
     }
 
     let order = BigUint::parse_bytes(SECP_N_HEX.as_bytes(), 16).unwrap();
+    let match_bounds: Vec<MatchBounds> =
+        limits.iter().copied().map(MatchBounds::for_limit).collect();
     let mut signed_scalars: Vec<(BigUint, usize, i8)> = scalars
         .iter()
         .enumerate()
@@ -1190,7 +1205,7 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
             &BigUint::from_bytes_be(&first0),
             &BigUint::from_bytes_be(&first1),
             &signed_scalars,
-            limits[first],
+            &match_bounds[first],
             &order,
         )
         .is_empty()
@@ -1208,7 +1223,7 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
                     &digests[i + 1],
                     &digests[i],
                     &signed_scalars,
-                    limits[i],
+                    &match_bounds[i],
                     &order,
                 );
                 if candidates[i].is_empty() {
@@ -1850,6 +1865,16 @@ mod tests {
             "lock": "p2wsh-pins",
             "sighashType": 1,
         }}))
+        .unwrap_err()
+        .contains("unsupported signature mode"));
+    }
+
+    #[test]
+    fn oversized_sighash_mode_is_rejected_before_narrowing() {
+        assert!(parse_lock(&json!({
+            "lock": "p2wsh-pins",
+            "sighashType": 0x1_0000_0081u64,
+        }))
         .unwrap_err()
         .contains("unsupported signature mode"));
     }
