@@ -10,6 +10,7 @@ import { bindPendingDappConnection, isActivePendingDappRequest, isPendingDappReq
 import { DERIVATION_VERSION, deriveVaultEntropy, keyringFormat, normalizeRecoveryPhrase, seedFromRecoveryPhrase, signIdentityMessage } from './keyring.js';
 import { applyWalletDisplayMode, createDisplayModeQueue, WALLET_DISPLAY_MODE_KEY } from './display-mode.js';
 import { createLocalePreferenceCoordinator } from './locale-preference.js';
+import { supportsMultiVaultSpend } from './pqsb-spend-compatibility.js';
 
 let corePromise;
 let lockWriteQueue = Promise.resolve();
@@ -2041,15 +2042,15 @@ async function scanRecoveryIndex(message) {
   const networks = [preferredNetwork, ...RECOVERY_NETWORKS.filter((network) => network !== preferredNetwork)];
   const levels = [preferredLevel, ...RECOVERY_LEVELS.filter((level) => level !== preferredLevel)];
   const core = await (corePromise ??= loadPqsbWasm());
-  async function createRecoveryCandidates(signatureVersion) {
+  async function createRecoveryCandidates() {
     const candidates = [];
     for (const networkId of networks) {
       for (const level of levels) {
         const { entropy, path } = deriveVaultEntropy(wallet.seed, { networkId, level, index });
         const entropyHex = toHex(entropy);
         entropy.fill(0);
-        const generated = core.run({ action: 'create-lock', level, networkId, entropy: entropyHex, signatureVersion });
-        candidates.push({ networkId, level, path, signatureVersion, generated });
+        const generated = core.run({ action: 'create-lock', level, networkId, entropy: entropyHex, signatureVersion: 2 });
+        candidates.push({ networkId, level, path, signatureVersion: 2, generated });
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
     }
@@ -2063,8 +2064,7 @@ async function scanRecoveryIndex(message) {
     }));
     return used.find((item) => item.used)?.candidate || null;
   }
-  const match = await findUsedCandidate(await createRecoveryCandidates(2))
-    || await findUsedCandidate(await createRecoveryCandidates(1));
+  const match = await findUsedCandidate(await createRecoveryCandidates());
   if (match) {
     const record = {
       id: crypto.randomUUID(),
@@ -2084,7 +2084,7 @@ async function scanRecoveryIndex(message) {
     await updateWallet((current) => {
       if (!current.seed) throw new Error('The wallet keyring changed during account search.');
       const existing = Object.values(current.vaults).find((lock) => lock.derivationPath === record.derivationPath
-        && Number(lock.signatureVersion || lock.lock?.signatureVersion || 1) === record.signatureVersion);
+        && Number(lock.signatureVersion || lock.lock?.signatureVersion) === record.signatureVersion);
       if (!existing) current.vaults[record.id] = record;
       current.nextIndex = Math.max(Number(current.nextIndex) || 0, index + 1);
       return true;
@@ -2152,12 +2152,8 @@ async function signSpend(message) {
     seenOutpoints.add(outpoint);
     fundingOutputs.push({ txid: input.txid.toLowerCase(), vout, amountSats });
   }
-  if (inputs.length > 1 && inputs.some((input) => {
-    const lock = locks[input.lockId];
-    return Number(lock?.signatureVersion || lock?.lock?.signatureVersion || 1) !== 2
-      || Number(lock?.lock?.sighashType || 1) !== 0x81;
-  })) {
-    throw new Error('These older PQSB vaults can only be spent one at a time.');
+  if (inputs.length > 1 && inputs.some((input) => !supportsMultiVaultSpend(locks[input.lockId]))) {
+    throw new Error('A spend can only combine compatible PQSB vaults.');
   }
   const selectedInput = inputs[inputIndex];
   if (selectedInput.lockId !== message.lockId) throw new Error('The selected PQSB signer does not match the transaction input.');

@@ -1,5 +1,6 @@
 import { isValidSegwitAddress } from './src/bitcoin-address.js';
 import { chooseDappPaymentInputs } from './src/dapp-payment-planner.js';
+import { supportsMultiVaultSpend } from './src/pqsb-spend-compatibility.js';
 import { randomIntegerBelow } from './src/secure-random.js';
 import { initializeLocalization } from './src/localization.js';
 
@@ -217,8 +218,7 @@ async function prepareReview() {
     }));
     const plan = chooseDappPaymentInputs(refreshed, details.amountSats, {
       estimateFee,
-      supportsMulti: (lock) => Number(lock.signatureVersion || lock.lock?.signatureVersion || 1) === 2
-        && Number(lock.lock?.sighashType || 1) === 0x81,
+      supportsMulti: supportsMultiVaultSpend,
     });
     if (plan.fee > 20_000) throw new Error('The network fee is too high for this payment right now. Try again later.');
     const changeSats = plan.total - details.amountSats - plan.fee;

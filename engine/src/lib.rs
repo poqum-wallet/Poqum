@@ -478,22 +478,26 @@ fn sha256d(data: &[u8]) -> Vec<u8> {
 struct PreparedDigest {
     hasher: Sha256,
     tail: Vec<u8>,
+    suffix: Vec<u8>,
 }
 
 impl PreparedDigest {
-    fn new(prefix: &[u8]) -> Self {
+    fn new(prefix: &[u8], suffix: &[u8]) -> Self {
         let cut = prefix.len() / 64 * 64;
         let mut hasher = Sha256::new();
         hasher.update(&prefix[..cut]);
         Self {
             hasher,
             tail: prefix[cut..].to_vec(),
+            suffix: suffix.to_vec(),
         }
     }
 
-    fn digest(&self, locktime: u32, sighash_type: u32) -> [u8; 32] {
+    fn digest(&self, sequence: u32, locktime: u32, sighash_type: u32) -> [u8; 32] {
         let mut inner = self.hasher.clone();
         inner.update(&self.tail);
+        inner.update(sequence.to_le_bytes());
+        inner.update(&self.suffix);
         inner.update(locktime.to_le_bytes());
         inner.update(sighash_type.to_le_bytes());
         let once = inner.finalize();
@@ -552,21 +556,13 @@ fn prepare_bip143(
     amount: u64,
     sighash_type: u32,
 ) -> Result<Vec<PreparedDigest>, String> {
-    if sighash_type != 1 && sighash_type != 0x81 {
-        return Err("PQSB vault signatures require SIGHASH_ALL or SIGHASH_ALL|ANYONECANPAY".into());
+    if sighash_type != 0x81 {
+        return Err("PQSB vault signatures require SIGHASH_ALL|ANYONECANPAY".into());
     }
     let mut outpoint = input.txid.to_vec();
     outpoint.extend_from_slice(&input.vout.to_le_bytes());
-    let hash_prevouts: [u8; 32] = if sighash_type & 0x80 != 0 {
-        [0u8; 32]
-    } else {
-        sha256d(&outpoint).try_into().unwrap()
-    };
-    let hash_sequence: [u8; 32] = if sighash_type & 0x80 != 0 {
-        [0u8; 32]
-    } else {
-        sha256d(&input.sequence.to_le_bytes()).try_into().unwrap()
-    };
+    let hash_prevouts = [0u8; 32];
+    let hash_sequence = [0u8; 32];
     let serialized_outputs = outputs
         .iter()
         .flat_map(output_serialize)
@@ -582,9 +578,7 @@ fn prepare_bip143(
         write_varint(&mut prefix, script_code.len() as u64);
         prefix.extend_from_slice(script_code);
         prefix.extend_from_slice(&amount.to_le_bytes());
-        prefix.extend_from_slice(&input.sequence.to_le_bytes());
-        prefix.extend_from_slice(&hash_outputs);
-        prefixes.push(PreparedDigest::new(&prefix));
+        prefixes.push(PreparedDigest::new(&prefix, &hash_outputs));
     }
     Ok(prefixes)
 }
@@ -649,12 +643,14 @@ fn parse_lock(
     if lock.get("lock").and_then(Value::as_str) != Some("p2wsh-pins") {
         return Err("not a PQSB P2WSH lock".into());
     }
-    // Locks created before multi-vault signing use SIGHASH_ALL. New locks use
-    // SIGHASH_ALL|ANYONECANPAY so each input remains valid as other vaults sign.
-    let sighash_type = lock.get("sighashType").and_then(Value::as_u64).unwrap_or(1) as u32;
-    if sighash_type != 1 && sighash_type != 0x81 {
+    let raw_sighash_type = lock
+        .get("sighashType")
+        .and_then(Value::as_u64)
+        .ok_or("PQSB lock has no supported signature mode")?;
+    if raw_sighash_type != 0x81 {
         return Err("PQSB lock has an unsupported signature mode".into());
     }
+    let sighash_type = raw_sighash_type as u32;
     let limits = lock
         .get("limits")
         .and_then(Value::as_array)
@@ -749,16 +745,28 @@ fn parse_lock(
     Ok((scalars, key, limits, pins, script, sighash_type))
 }
 
+struct MatchBounds {
+    low: BigUint,
+    high: BigUint,
+}
+
+impl MatchBounds {
+    fn for_limit(exact_len: usize) -> Self {
+        Self {
+            low: BigUint::one() << (8 * (exact_len - 28) - 9),
+            high: (BigUint::one() << (8 * (exact_len - 28) - 1)) - BigUint::one(),
+        }
+    }
+}
+
 fn matches_digest(
     z0: &BigUint,
     z1: &BigUint,
     signed: &[(BigUint, usize, i8)],
-    exact_len: usize,
+    bounds: &MatchBounds,
     order: &BigUint,
 ) -> Vec<(usize, i8)> {
     let delta = mod_sub(z0, z1, order) * 2u8 % order;
-    let low = BigUint::one() << (8 * (exact_len - 28) - 9);
-    let high = (BigUint::one() << (8 * (exact_len - 28) - 1)) - BigUint::one();
     let target = if delta.is_zero() {
         BigUint::zero()
     } else {
@@ -781,7 +789,7 @@ fn matches_digest(
         }
         let t = (delta.clone() + &signed[candidate].0) % order;
         let folded = if t <= order - &t { t } else { order - t };
-        if folded >= low && folded <= high {
+        if folded >= bounds.low && folded <= bounds.high {
             found.push((*index, *sign));
         }
     }
@@ -1015,9 +1023,6 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
     {
         return Err("PQSB spend has an invalid input or output count".into());
     }
-    if tx.inputs.len() > 1 && sighash_type != 0x81 {
-        return Err("This legacy PQSB vault can only sign a single-input transaction.".into());
-    }
     let mut input_total = 0u64;
     let mut seen_outpoints = std::collections::HashSet::new();
     for (input, funding) in tx.inputs.iter().zip(funding_outputs) {
@@ -1157,6 +1162,8 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
     }
 
     let order = BigUint::parse_bytes(SECP_N_HEX.as_bytes(), 16).unwrap();
+    let match_bounds: Vec<MatchBounds> =
+        limits.iter().copied().map(MatchBounds::for_limit).collect();
     let mut signed_scalars: Vec<(BigUint, usize, i8)> = scalars
         .iter()
         .enumerate()
@@ -1170,6 +1177,17 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
         .unwrap_or(1)
         .clamp(1, 0x7fff_ffff);
     let locktime = tx.locktime;
+    let prepared = prepare_bip143(
+        &tx.inputs[input_index],
+        &tx.outputs,
+        tx.version,
+        &script,
+        amount,
+        sighash_type,
+    )?;
+    if prepared.len() != limits.len() + 1 {
+        return Err("PQSB script has an unexpected number of code separators".into());
+    }
     let max_tries = value
         .get("maxTries")
         .and_then(Value::as_u64)
@@ -1177,34 +1195,24 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
         .clamp(1, 2_000_000);
     let mut tries = 0u64;
     while tries < max_tries && sequence <= 0x7fff_ffff {
-        tx.inputs[input_index].sequence = 0x8000_0000 | sequence as u32;
+        let input_sequence = 0x8000_0000 | sequence as u32;
+        tx.inputs[input_index].sequence = input_sequence;
         // With ANYONECANPAY, each input can search its own sequence independently.
-        let prepared = prepare_bip143(
-            &tx.inputs[input_index],
-            &tx.outputs,
-            tx.version,
-            &script,
-            amount,
-            sighash_type,
-        )?;
-        if prepared.len() != limits.len() + 1 {
-            return Err("PQSB script has an unexpected number of code separators".into());
-        }
-        let first0 = prepared[first + 1].digest(locktime, sighash_type);
-        let first1 = prepared[first].digest(locktime, sighash_type);
+        let first0 = prepared[first + 1].digest(input_sequence, locktime, sighash_type);
+        let first1 = prepared[first].digest(input_sequence, locktime, sighash_type);
         tries += 1;
         if !matches_digest(
             &BigUint::from_bytes_be(&first0),
             &BigUint::from_bytes_be(&first1),
             &signed_scalars,
-            limits[first],
+            &match_bounds[first],
             &order,
         )
         .is_empty()
         {
             let digests: Vec<BigUint> = prepared
                 .iter()
-                .map(|p| BigUint::from_bytes_be(&p.digest(locktime, sighash_type)))
+                .map(|p| BigUint::from_bytes_be(&p.digest(input_sequence, locktime, sighash_type)))
                 .collect();
             let mut candidates: Vec<Vec<(usize, i8)>> = vec![Vec::new(); limits.len()];
             let mut positions: Vec<usize> = (0..limits.len()).collect();
@@ -1215,7 +1223,7 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
                     &digests[i + 1],
                     &digests[i],
                     &signed_scalars,
-                    limits[i],
+                    &match_bounds[i],
                     &order,
                 );
                 if candidates[i].is_empty() {
@@ -1393,9 +1401,8 @@ fn create_lock(
     signature_version: u64,
 ) -> Result<Value, String> {
     let sighash_type: u8 = match signature_version {
-        1 => 1,
         2 => 0x81,
-        _ => return Err("unsupported PQSB signature version".into()),
+        _ => return Err("unsupported PQSB signature version; only version 2 is supported".into()),
     };
     let limits = limits_for(bits).ok_or("unsupported PQSB level")?;
     let (n, pins) = level(bits).ok_or("unsupported PQSB level")?;
@@ -1754,8 +1761,79 @@ pub unsafe extern "C" fn pqsb_free_result(ptr: *mut u8) {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_spend, encode_num, limits_for, BitcoinTx};
+    use super::{
+        build_spend, create_lock, encode_num, limits_for, output_serialize, parse_lock,
+        prepare_bip143, sha256d, write_varint, BitcoinTx, TxInput, TxOutput, OP_CODESEPARATOR,
+    };
     use serde_json::json;
+
+    fn reference_bip143_digest(
+        input: &TxInput,
+        outputs: &[TxOutput],
+        version: i32,
+        script_code: &[u8],
+        amount: u64,
+        sequence: u32,
+        locktime: u32,
+        sighash_type: u32,
+    ) -> [u8; 32] {
+        let hash_outputs = sha256d(
+            &outputs
+                .iter()
+                .flat_map(output_serialize)
+                .collect::<Vec<_>>(),
+        );
+        let mut preimage = version.to_le_bytes().to_vec();
+        preimage.extend_from_slice(&[0; 32]);
+        preimage.extend_from_slice(&[0; 32]);
+        preimage.extend_from_slice(&input.txid);
+        preimage.extend_from_slice(&input.vout.to_le_bytes());
+        write_varint(&mut preimage, script_code.len() as u64);
+        preimage.extend_from_slice(script_code);
+        preimage.extend_from_slice(&amount.to_le_bytes());
+        preimage.extend_from_slice(&sequence.to_le_bytes());
+        preimage.extend_from_slice(&hash_outputs);
+        preimage.extend_from_slice(&locktime.to_le_bytes());
+        preimage.extend_from_slice(&sighash_type.to_le_bytes());
+        sha256d(&preimage).try_into().unwrap()
+    }
+
+    #[test]
+    fn prepared_bip143_digests_match_reference_for_each_candidate_sequence() {
+        let input = TxInput {
+            txid: [0x12; 32],
+            vout: 3,
+            script_sig: Vec::new(),
+            sequence: 0,
+            witness: Vec::new(),
+        };
+        let outputs = vec![TxOutput {
+            value: 98_500,
+            script_pubkey: vec![0, 20, 0x34, 0x56],
+        }];
+        let script = vec![OP_CODESEPARATOR, 0x51, OP_CODESEPARATOR, 0x51];
+        let script_codes = [&script[..], &script[1..], &script[3..]];
+        let prepared = prepare_bip143(&input, &outputs, 2, &script, 100_000, 0x81).unwrap();
+        assert_eq!(prepared.len(), script_codes.len());
+
+        for sequence in [0x8000_0007, 0x8000_0123] {
+            for (digest, script_code) in prepared.iter().zip(script_codes) {
+                assert_eq!(
+                    digest.digest(sequence, 500_000_000, 0x81),
+                    reference_bip143_digest(
+                        &input,
+                        &outputs,
+                        2,
+                        script_code,
+                        100_000,
+                        sequence,
+                        500_000_000,
+                        0x81,
+                    )
+                );
+            }
+        }
+    }
 
     #[test]
     fn script_number_encoding_matches_bitcoin_minimal_form() {
@@ -1776,6 +1854,29 @@ mod tests {
         assert_eq!(limits_for(87).unwrap(), [55, 59, 59, 59, 59, 59, 59, 59]);
         assert_eq!(limits_for(88).unwrap()[0], 55);
         assert_eq!(limits_for(95).unwrap(), [55, 58, 59, 59, 59, 59, 59, 59]);
+    }
+
+    #[test]
+    fn legacy_signature_version_is_not_created_or_signed() {
+        assert!(create_lock(72, "testnet4", &[0; 32], 1)
+            .unwrap_err()
+            .contains("only version 2 is supported"));
+        assert!(parse_lock(&json!({"lock": {
+            "lock": "p2wsh-pins",
+            "sighashType": 1,
+        }}))
+        .unwrap_err()
+        .contains("unsupported signature mode"));
+    }
+
+    #[test]
+    fn oversized_sighash_mode_is_rejected_before_narrowing() {
+        assert!(parse_lock(&json!({
+            "lock": "p2wsh-pins",
+            "sighashType": 0x1_0000_0081u64,
+        }))
+        .unwrap_err()
+        .contains("unsupported signature mode"));
     }
 
     #[test]

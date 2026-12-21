@@ -1214,12 +1214,12 @@ html.fullscreen .network-sheet-panel{width:min(380px,100vw)}
 .help-about-brand strong{font-size:16px;font-weight:650}
 .help-about-brand small{color:#8b89a6;font-size:12px}
 .help-about-links{flex:none;overflow:hidden;border:1px solid #ffffff12;border-radius:14px;background:#141320}
-.help-about-links a{height:42px;padding:0 12px;display:flex;align-items:center;gap:10px;color:#f4f3ff;text-decoration:none;font-size:15px;font-weight:500}
+.help-about-links a{height:56px;min-height:56px;padding:0 12px;display:flex;align-items:center;gap:10px;color:#f4f3ff;text-decoration:none;font-size:15px;font-weight:500}
 .help-about-links a+a{border-top:1px solid #ffffff0d}
 .help-about-links a:hover{background:#ffffff08}
-.help-about-links a>svg:first-child{width:16px;height:16px;flex:none;fill:none;stroke:#c9c7e3;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.help-about-links a>svg:first-child{width:20px;height:20px;flex:none;fill:none;stroke:#c9c7e3;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .help-about-links a span{flex:1}
-.help-about-links .help-about-external{width:14px;height:14px;fill:none;stroke:#8b89a6;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.help-about-links .help-about-external{width:18px;height:18px;fill:none;stroke:#8b89a6;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .help-about-social{display:flex;justify-content:center;gap:10px;margin-top:6px;padding-top:0}
 .help-about-social a{width:40px;height:40px;display:grid;place-items:center;border:1px solid #ffffff12;border-radius:50%;color:#aaa9b7;background:#141320}
 .help-about-social a:hover{color:#f4f3ff;background:#1a1928}
@@ -1279,8 +1279,9 @@ html.fullscreen .network-sheet-panel{width:min(380px,100vw)}
 .drawer-security-card{padding:4px 14px 14px;gap:0}
 .drawer-diagnostics-card{padding:12px 16px 14px;gap:0}
 .drawer-diagnostics-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.drawer-diagnostics-icon{width:20px;height:20px;flex:none;fill:none;stroke:#c9c7e3;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #drawer-settings .drawer-diagnostics-card>.drawer-diagnostics-row{width:100%;flex-direction:row;align-items:center;justify-content:space-between;text-align:left}
-.drawer-diagnostics-row strong{font-size:16px;font-weight:600}
+.drawer-diagnostics-row strong{min-width:0;flex:1;font-size:15px;font-weight:600}
 .drawer-diagnostics-copy{margin:6px 0 0!important;color:#8a8ca6!important;font-size:12.5px!important;line-height:17px!important}
 .drawer-privacy-link{color:#b9a6ff;font-size:12.5px;font-weight:500;text-decoration:none}
 .drawer-privacy-link:hover{text-decoration:underline}
@@ -1297,7 +1298,7 @@ html.fullscreen .network-sheet-panel{width:min(380px,100vw)}
 .drawer-fingerprint-row > svg { width: 22px; height: 22px; flex: 0 0 22px; stroke-width: 1.8; }
 .drawer-fingerprint-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
 .drawer-fingerprint-copy strong { font-size: 16px; font-weight: 600; line-height: 20px; }
-.drawer-fingerprint-copy small { color: #8a8ca6; font-size: 12.5px; font-weight: 400; line-height: 16px; white-space: nowrap; }
+.drawer-fingerprint-copy small { color: #8a8ca6; font-size: 12.5px; font-weight: 400; line-height: 16px; white-space: normal; overflow-wrap: anywhere; }
 .drawer-switch#drawer-fingerprint-toggle { background: #2a2940; }
 .drawer-switch#drawer-fingerprint-toggle.enabled { background: #6366f1; }
 .drawer-auto-lock-copy{min-width:0;flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:2px}
@@ -1316,7 +1317,8 @@ html.fullscreen .network-sheet-panel{width:min(380px,100vw)}
 .drawer-level-summary>span{min-width:0;flex:1;display:flex;flex-direction:column;gap:3px}
 .drawer-level-summary strong{font-size:16px;font-weight:600}
 .drawer-level-summary small{color:#8a8ca6;font-size:12.5px;line-height:16px}
-.drawer-level-summary>svg{width:16px;height:16px;flex:none;fill:none;stroke:#8a8ca6;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.drawer-level-summary>.drawer-level-icon{width:20px;height:20px;flex:none;fill:none;stroke:#c9c7e3;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.drawer-level-summary>svg:last-child{width:16px;height:16px;flex:none;fill:none;stroke:#8a8ca6;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #drawer-settings .drawer-subpage-header strong{font-size:20px}
 .drawer-level-grid{margin-top:12px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .drawer-level{height:40px;min-height:40px;margin:0;padding:0 4px;border:1px solid #26243a;border-radius:12px;color:#f1efe9;background:#0f0e1a;box-shadow:none;font-size:14px;font-weight:600}

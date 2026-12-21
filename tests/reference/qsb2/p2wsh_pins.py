@@ -125,7 +125,7 @@ class PinLock(p2wsh.Lock):
     def __init__(self, scalars, key, limits, k, cutoff=None):
         self.k = k
         self.cutoff = cutoff or math.factorial(len(limits) - k)
-        super().__init__(scalars, key, limits)
+        super().__init__(scalars, key, limits, sighash_type=0x81)
         self.tags = [hashlib.sha256(o).digest() for o in self.openings]
 
     @classmethod
@@ -186,9 +186,9 @@ class PinLock(p2wsh.Lock):
             raise ValueError(f'this solution leaves a forger {self.left} arrangements, more than the cutoff of {self.cutoff}')
         groups = []
         for i, (j, e) in enumerate(sol):
-            T, A, B = pr.items(dig[i + 1], dig[i], self.s[j], e)
+            T, A, B = pr.items(dig[i + 1], dig[i], self.s[j], e, tx.sighash_type)
             groups.append(([self.tags[tags[i]]] if i < self.k else []) + [T, A, self.openings[j], B, encode_num(idx[i])])
-        last = ecc.der(*ecc.sign(self.key, dig[-1]))
+        last = ecc.der(*ecc.sign(self.key, dig[-1]), tx.sighash_type)
         return [last] + [x for g in reversed(groups) for x in g] + [self.script]
 
     def spend_vsize(self, out_script):
@@ -243,7 +243,7 @@ def sample(n, h, k, runs, seed=1):
 
 
 def to_json(lock, network):
-    return dict(lock='p2wsh-pins', network=network, limits=list(lock.D), pins=lock.k, scalars=['%064x' % x for x in lock.s],
+    return dict(lock='p2wsh-pins', network=network, sighashType=0x81, limits=list(lock.D), pins=lock.k, scalars=['%064x' % x for x in lock.s],
                 key='%064x' % lock.key, script=lock.script.hex(), spent_by=None)
 
 

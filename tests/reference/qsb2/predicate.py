@@ -39,14 +39,14 @@ def sign_of(z0, z1, s, D):
     return 0
 
 
-def items(z0, z1, s, e):
-    """(T, A, B) for an opening (r, s) that passes with sign e: T in strict DER with type ALL, the keys compressed.
+def items(z0, z1, s, e, hashtype=1):
+    """(T, A, B) for an opening (r, s) that passes with sign e: T in strict DER with its hash type, the keys compressed.
     None when a key would be the point at infinity (the zero-key case; the signer tries another nonce)."""
     t = ((z0 - z1) * KINV + e * s) % N
     c = e * s * K % N                                   # e s R = c G
     a, b = (c - z1) * RINV % N, (-c - z0) * RINV % N
     if a == 0 or b == 0: return None
-    return ecc.der(r, min(t, N - t)), ecc.compress(ecc.mul(a)), ecc.compress(ecc.mul(b))
+    return ecc.der(r, min(t, N - t), hashtype), ecc.compress(ecc.mul(a)), ecc.compress(ecc.mul(b))
 
 
 def near_keys(keys, L, z0=0):
