@@ -129,7 +129,7 @@ class Lock:
             h1, h0 = (sha(tx.bip143_preimage(0, self.script[self.codes[k]:], amount)[:-8]) for k in (first, first + 1))
             for lt in range(LOCKTIME_START, LOCKTIME_START + LOCKTIME_COUNT):
                 tries += 1
-                end = pack(lt, 1)
+                end = pack(lt, tx.sighash_type)
                 x = h1.copy(); x.update(end); y = h0.copy(); y.update(end)
                 z1 = from_bytes(sha(x.digest()).digest(), 'big'); z0 = from_bytes(sha(y.digest()).digest(), 'big')
                 if (z1 - z0) % N >> shift in prefixes:           # near a scalar at the strictest position
