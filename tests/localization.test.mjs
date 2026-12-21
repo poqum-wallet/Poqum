@@ -625,6 +625,22 @@ test('settings includes a persisted-language picker for every supported locale',
   assert.match(popup, /if \(page === 'settings'\) \{\s*renderLanguageOptions\(\);/);
 });
 
+test('fingerprint setting description wraps before the fixed-width toggle', async () => {
+  const css = await readFile(new URL('../popup.css', import.meta.url), 'utf8');
+  assert.match(css, /\.drawer-fingerprint-copy\s*\{[^}]*min-width:\s*0;[^}]*flex:\s*1/);
+  assert.match(css, /\.drawer-fingerprint-copy small\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere/);
+  assert.match(css, /\.drawer-switch\s*\{[^}]*width:\s*44px;[^}]*flex:\s*none/);
+});
+
+test('security level and diagnostics settings have aligned 20px icons', async () => {
+  const html = await readFile(new URL('../popup.html', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../popup.css', import.meta.url), 'utf8');
+  assert.match(html, /id="drawer-open-level-options"[^>]*><svg class="drawer-level-icon"/);
+  assert.match(html, /class="drawer-diagnostics-row">\s*<svg class="drawer-diagnostics-icon"/);
+  assert.match(css, /\.drawer-level-summary>\.drawer-level-icon\{width:20px;height:20px;flex:none/);
+  assert.match(css, /\.drawer-diagnostics-icon\{width:20px;height:20px;flex:none/);
+});
+
 test('release packaging keeps the language folder in runtime builds', async () => {
   const script = await readFile(new URL('../scripts/package-release.mjs', import.meta.url), 'utf8');
   assert.match(script, /function isStoreRuntimeFile\(relative\)/);
