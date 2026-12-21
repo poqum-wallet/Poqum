@@ -746,33 +746,131 @@ fn parse_lock(
 }
 
 struct MatchBounds {
-    low: BigUint,
-    high: BigUint,
+    low: U256,
+    high: U256,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct U256([u64; 4]); // little-endian limbs
+
+impl U256 {
+    const ORDER: Self = Self([
+        0xbfd25e8cd0364141,
+        0xbaaedce6af48a03b,
+        0xfffffffffffffffe,
+        0xffffffffffffffff,
+    ]);
+
+    fn from_be(bytes: &[u8; 32]) -> Self {
+        let mut limbs = [0; 4];
+        for (i, chunk) in bytes.chunks_exact(8).enumerate() {
+            limbs[3 - i] = u64::from_be_bytes(chunk.try_into().unwrap());
+        }
+        Self(limbs)
+    }
+
+    fn from_big(value: &BigUint) -> Self {
+        let bytes = value.to_bytes_be();
+        let mut padded = [0; 32];
+        let start = 32 - bytes.len();
+        padded[start..].copy_from_slice(&bytes);
+        Self::from_be(&padded)
+    }
+
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        for i in (0..4).rev() {
+            match self.0[i].cmp(&other.0[i]) {
+                std::cmp::Ordering::Equal => {}
+                ordering => return ordering,
+            }
+        }
+        std::cmp::Ordering::Equal
+    }
+
+    fn sub(self, other: Self) -> Self {
+        let mut out = [0; 4];
+        let mut borrow = false;
+        for (i, limb) in out.iter_mut().enumerate() {
+            let (v, b1) = self.0[i].overflowing_sub(other.0[i]);
+            let (v, b2) = v.overflowing_sub(borrow as u64);
+            *limb = v;
+            borrow = b1 || b2;
+        }
+        Self(out)
+    }
+
+    fn add(self, other: Self) -> (Self, bool) {
+        let mut out = [0; 4];
+        let mut carry = false;
+        for (i, limb) in out.iter_mut().enumerate() {
+            let (v, c1) = self.0[i].overflowing_add(other.0[i]);
+            let (v, c2) = v.overflowing_add(carry as u64);
+            *limb = v;
+            carry = c1 || c2;
+        }
+        (Self(out), carry)
+    }
+
+    fn reduced(self) -> Self {
+        if self.cmp(&Self::ORDER) != std::cmp::Ordering::Less {
+            self.sub(Self::ORDER)
+        } else {
+            self
+        }
+    }
+
+    fn add_mod(self, other: Self) -> Self {
+        let (sum, carry) = self.add(other);
+        if carry {
+            // Both inputs are below n, so the exact sum is below 2n.
+            sum.sub(Self::ORDER)
+        } else if sum.cmp(&Self::ORDER) != std::cmp::Ordering::Less {
+            sum.sub(Self::ORDER)
+        } else {
+            sum
+        }
+    }
+
+    fn sub_mod(self, other: Self) -> Self {
+        if self.cmp(&other) != std::cmp::Ordering::Less {
+            self.sub(other)
+        } else {
+            Self::ORDER.sub(other.sub(self))
+        }
+    }
+
+    fn twice_mod(self) -> Self {
+        self.add_mod(self)
+    }
 }
 
 impl MatchBounds {
     fn for_limit(exact_len: usize) -> Self {
         Self {
-            low: BigUint::one() << (8 * (exact_len - 28) - 9),
-            high: (BigUint::one() << (8 * (exact_len - 28) - 1)) - BigUint::one(),
+            low: U256::from_big(&(BigUint::one() << (8 * (exact_len - 28) - 9))),
+            high: U256::from_big(
+                &((BigUint::one() << (8 * (exact_len - 28) - 1)) - BigUint::one()),
+            ),
         }
     }
 }
 
 fn matches_digest(
-    z0: &BigUint,
-    z1: &BigUint,
-    signed: &[(BigUint, usize, i8)],
+    z0: &[u8; 32],
+    z1: &[u8; 32],
+    signed: &[(U256, usize, i8)],
     bounds: &MatchBounds,
-    order: &BigUint,
 ) -> Vec<(usize, i8)> {
-    let delta = mod_sub(z0, z1, order) * 2u8 % order;
-    let target = if delta.is_zero() {
-        BigUint::zero()
+    let delta = U256::from_be(z0)
+        .reduced()
+        .sub_mod(U256::from_be(z1).reduced())
+        .twice_mod();
+    let target = if delta == U256([0; 4]) {
+        U256([0; 4])
     } else {
-        order - &delta
+        U256::ORDER.sub(delta)
     };
-    let at = signed.partition_point(|entry| entry.0 < target);
+    let at = signed.partition_point(|entry| entry.0.cmp(&target) == std::cmp::Ordering::Less);
     let mut found = Vec::new();
     for candidate in [
         at.checked_sub(1),
@@ -787,9 +885,16 @@ fn matches_digest(
         if found.contains(&(*index, *sign)) {
             continue;
         }
-        let t = (delta.clone() + &signed[candidate].0) % order;
-        let folded = if t <= order - &t { t } else { order - t };
-        if folded >= bounds.low && folded <= bounds.high {
+        let t = delta.add_mod(signed[candidate].0);
+        let complement = U256::ORDER.sub(t);
+        let folded = if t.cmp(&complement) != std::cmp::Ordering::Greater {
+            t
+        } else {
+            complement
+        };
+        if folded.cmp(&bounds.low) != std::cmp::Ordering::Less
+            && folded.cmp(&bounds.high) != std::cmp::Ordering::Greater
+        {
             found.push((*index, *sign));
         }
     }
@@ -1170,6 +1275,10 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
         .flat_map(|(index, scalar)| [(scalar.clone(), index, 1i8), (&order - scalar, index, -1i8)])
         .collect();
     signed_scalars.sort_by(|a, b| a.0.cmp(&b.0));
+    let signed_scalars: Vec<(U256, usize, i8)> = signed_scalars
+        .iter()
+        .map(|(scalar, index, sign)| (U256::from_big(scalar), *index, *sign))
+        .collect();
     let first = (0..limits.len()).min_by_key(|i| limits[*i]).unwrap();
     let mut sequence = value
         .get("startSequence")
@@ -1201,18 +1310,10 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
         let first0 = prepared[first + 1].digest(input_sequence, locktime, sighash_type);
         let first1 = prepared[first].digest(input_sequence, locktime, sighash_type);
         tries += 1;
-        if !matches_digest(
-            &BigUint::from_bytes_be(&first0),
-            &BigUint::from_bytes_be(&first1),
-            &signed_scalars,
-            &match_bounds[first],
-            &order,
-        )
-        .is_empty()
-        {
-            let digests: Vec<BigUint> = prepared
+        if !matches_digest(&first0, &first1, &signed_scalars, &match_bounds[first]).is_empty() {
+            let digests: Vec<[u8; 32]> = prepared
                 .iter()
-                .map(|p| BigUint::from_bytes_be(&p.digest(input_sequence, locktime, sighash_type)))
+                .map(|p| p.digest(input_sequence, locktime, sighash_type))
                 .collect();
             let mut candidates: Vec<Vec<(usize, i8)>> = vec![Vec::new(); limits.len()];
             let mut positions: Vec<usize> = (0..limits.len()).collect();
@@ -1224,7 +1325,6 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
                     &digests[i],
                     &signed_scalars,
                     &match_bounds[i],
-                    &order,
                 );
                 if candidates[i].is_empty() {
                     possible = false;
@@ -1233,8 +1333,12 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
             }
             if possible {
                 if let Some(solution) = assign_candidates(&candidates, scalars.len(), pins) {
+                    let witness_digests: Vec<BigUint> = digests
+                        .iter()
+                        .map(|digest| BigUint::from_bytes_be(digest))
+                        .collect();
                     if let Ok(witness) = witness_items(
-                        &digests,
+                        &witness_digests,
                         &scalars,
                         &key,
                         &solution,
@@ -1764,8 +1868,38 @@ mod tests {
     use super::{
         build_spend, create_lock, encode_num, limits_for, output_serialize, parse_lock,
         prepare_bip143, sha256d, write_varint, BitcoinTx, TxInput, TxOutput, OP_CODESEPARATOR,
+        U256,
     };
+    use num_bigint::BigUint;
+    use num_traits::One;
     use serde_json::json;
+
+    #[test]
+    fn fixed_width_field_arithmetic_matches_biguint_reference() {
+        let order = BigUint::parse_bytes(super::SECP_N_HEX.as_bytes(), 16).unwrap();
+        let samples = [0u64, 1, 2, u32::MAX as u64, u64::MAX, 0x1234_5678_9abc_def0];
+        for a in samples {
+            for b in samples {
+                let aa = BigUint::from(a);
+                let bb = BigUint::from(b);
+                let ua = U256::from_big(&aa);
+                let ub = U256::from_big(&bb);
+                let expected_sub = if aa >= bb {
+                    &aa - &bb
+                } else {
+                    &order - (&bb - &aa)
+                };
+                assert_eq!(ua.sub_mod(ub), U256::from_big(&expected_sub));
+                let expected_add = (&aa + &bb) % &order;
+                assert_eq!(ua.add_mod(ub), U256::from_big(&expected_add));
+                let expected_twice = (&aa * 2u8) % &order;
+                assert_eq!(ua.twice_mod(), U256::from_big(&expected_twice));
+            }
+        }
+        let near_order = U256::ORDER.sub(U256([1, 0, 0, 0]));
+        let expected = (&order - BigUint::one() + (&order - BigUint::one())) % &order;
+        assert_eq!(near_order.add_mod(near_order), U256::from_big(&expected));
+    }
 
     fn reference_bip143_digest(
         input: &TxInput,
