@@ -552,21 +552,13 @@ fn prepare_bip143(
     amount: u64,
     sighash_type: u32,
 ) -> Result<Vec<PreparedDigest>, String> {
-    if sighash_type != 1 && sighash_type != 0x81 {
-        return Err("PQSB vault signatures require SIGHASH_ALL or SIGHASH_ALL|ANYONECANPAY".into());
+    if sighash_type != 0x81 {
+        return Err("PQSB vault signatures require SIGHASH_ALL|ANYONECANPAY".into());
     }
     let mut outpoint = input.txid.to_vec();
     outpoint.extend_from_slice(&input.vout.to_le_bytes());
-    let hash_prevouts: [u8; 32] = if sighash_type & 0x80 != 0 {
-        [0u8; 32]
-    } else {
-        sha256d(&outpoint).try_into().unwrap()
-    };
-    let hash_sequence: [u8; 32] = if sighash_type & 0x80 != 0 {
-        [0u8; 32]
-    } else {
-        sha256d(&input.sequence.to_le_bytes()).try_into().unwrap()
-    };
+    let hash_prevouts = [0u8; 32];
+    let hash_sequence = [0u8; 32];
     let serialized_outputs = outputs
         .iter()
         .flat_map(output_serialize)
@@ -649,10 +641,11 @@ fn parse_lock(
     if lock.get("lock").and_then(Value::as_str) != Some("p2wsh-pins") {
         return Err("not a PQSB P2WSH lock".into());
     }
-    // Locks created before multi-vault signing use SIGHASH_ALL. New locks use
-    // SIGHASH_ALL|ANYONECANPAY so each input remains valid as other vaults sign.
-    let sighash_type = lock.get("sighashType").and_then(Value::as_u64).unwrap_or(1) as u32;
-    if sighash_type != 1 && sighash_type != 0x81 {
+    let sighash_type = lock
+        .get("sighashType")
+        .and_then(Value::as_u64)
+        .ok_or("PQSB lock has no supported signature mode")? as u32;
+    if sighash_type != 0x81 {
         return Err("PQSB lock has an unsupported signature mode".into());
     }
     let limits = lock
@@ -1014,9 +1007,6 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
         || input_index >= tx.inputs.len()
     {
         return Err("PQSB spend has an invalid input or output count".into());
-    }
-    if tx.inputs.len() > 1 && sighash_type != 0x81 {
-        return Err("This legacy PQSB vault can only sign a single-input transaction.".into());
     }
     let mut input_total = 0u64;
     let mut seen_outpoints = std::collections::HashSet::new();
@@ -1393,9 +1383,8 @@ fn create_lock(
     signature_version: u64,
 ) -> Result<Value, String> {
     let sighash_type: u8 = match signature_version {
-        1 => 1,
         2 => 0x81,
-        _ => return Err("unsupported PQSB signature version".into()),
+        _ => return Err("unsupported PQSB signature version; only version 2 is supported".into()),
     };
     let limits = limits_for(bits).ok_or("unsupported PQSB level")?;
     let (n, pins) = level(bits).ok_or("unsupported PQSB level")?;
@@ -1754,7 +1743,7 @@ pub unsafe extern "C" fn pqsb_free_result(ptr: *mut u8) {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_spend, encode_num, limits_for, BitcoinTx};
+    use super::{build_spend, create_lock, encode_num, limits_for, parse_lock, BitcoinTx};
     use serde_json::json;
 
     #[test]
@@ -1776,6 +1765,19 @@ mod tests {
         assert_eq!(limits_for(87).unwrap(), [55, 59, 59, 59, 59, 59, 59, 59]);
         assert_eq!(limits_for(88).unwrap()[0], 55);
         assert_eq!(limits_for(95).unwrap(), [55, 58, 59, 59, 59, 59, 59, 59]);
+    }
+
+    #[test]
+    fn legacy_signature_version_is_not_created_or_signed() {
+        assert!(create_lock(72, "testnet4", &[0; 32], 1)
+            .unwrap_err()
+            .contains("only version 2 is supported"));
+        assert!(parse_lock(&json!({"lock": {
+            "lock": "p2wsh-pins",
+            "sighashType": 1,
+        }}))
+        .unwrap_err()
+        .contains("unsupported signature mode"));
     }
 
     #[test]

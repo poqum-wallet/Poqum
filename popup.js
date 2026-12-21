@@ -2,6 +2,7 @@ import { isValidSegwitAddress } from './src/bitcoin-address.js';
 import { mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from './src/history-merge.js';
 import { isSupportedDappUrl } from './src/dapp-origin.js';
 import { maximumRecipientSats } from './src/send-amount.js';
+import { supportsMultiVaultSpend } from './src/pqsb-spend-compatibility.js';
 import { formatHiddenHistoryAmount, formatSignedHistoryAmount } from './src/history-amount.js';
 import { enableBiometricUnlock, getBiometricPassphrase, hasBiometricUnlock } from './src/biometric-unlock.js';
 import { isMainScrollAtTop } from './src/home-history-scroll.js';
@@ -1989,11 +1990,6 @@ function estimateSpendFeeAtRate(locks, outputCount, feeRate) {
   return Math.max(1_000, Math.ceil(Math.max(1, feeRate) * estimateSpendVsize(locks, outputCount)));
 }
 
-function supportsMultiVaultSpend(lock) {
-  return Number(lock.signatureVersion || lock.lock?.signatureVersion || 1) === 2
-    && Number(lock.lock?.sighashType || 1) === 0x81;
-}
-
 function getSingleSpendableOutput(lock) {
   if (!Array.isArray(lock.confirmedUtxos)) return null;
   const outputs = lock.confirmedUtxos.filter((utxo) => utxo?.status?.confirmed
@@ -2010,7 +2006,8 @@ function spendableValueSats(lock) {
 function getFundedSpendLocks(preferredLockId = null) {
   const funded = currentLocks
     .filter((lock) => lock.networkId === activeNetworkId
-      && spendableValueSats(lock) > 0 && !lock.spentBy && !lock.lock?.spent_by && !lock.spendCommitment)
+      && spendableValueSats(lock) > 0 && !lock.spentBy && !lock.lock?.spent_by && !lock.spendCommitment
+      && supportsMultiVaultSpend(lock))
     .sort((a, b) => spendableValueSats(b) - spendableValueSats(a));
   if (preferredLockId) {
     const index = funded.findIndex((lock) => lock.id === preferredLockId);
@@ -2065,35 +2062,16 @@ function chooseSpendPlan(amountSats = null, preferredLockId = null, allowNoChang
     const fee = estimateSpendFeeAtRate(locks, outputCount, feeRate);
     if (total >= amountSats + fee + minChange) return { locks, total, fee, canCover: true };
   }
-  const compatible = funded.filter(supportsMultiVaultSpend);
-  if (compatible.length) {
-    const locks = [];
-    let total = 0;
-    let fee = 0;
-    for (const lock of compatible) {
-      locks.push(lock);
-      total += spendableValueSats(lock);
-      fee = estimateSpendFeeAtRate(locks, outputCount, feeRate);
-      if (total >= amountSats + fee + minChange) return { locks, total, fee, canCover: true };
-    }
-    const allConfirmed = funded.reduce((sum, lock) => sum + spendableValueSats(lock), 0);
-    const legacyFee = estimateSpendFeeAtRate(funded, outputCount, feeRate);
-    return {
-      locks,
-      total,
-      fee,
-      canCover: false,
-      legacyOnly: allConfirmed >= amountSats + legacyFee + minChange,
-    };
+  const locks = [];
+  let total = 0;
+  let fee = 0;
+  for (const lock of funded) {
+    locks.push(lock);
+    total += spendableValueSats(lock);
+    fee = estimateSpendFeeAtRate(locks, outputCount, feeRate);
+    if (total >= amountSats + fee + minChange) return { locks, total, fee, canCover: true };
   }
-  const lock = funded[0];
-  const total = spendableValueSats(lock);
-  const fee = estimateSpendFeeAtRate([lock], outputCount, feeRate);
-  const allConfirmed = funded.reduce((sum, candidate) => sum + spendableValueSats(candidate), 0);
-  return {
-    locks: [lock], total, fee, canCover: false,
-    legacyOnly: allConfirmed >= amountSats + estimateSpendFeeAtRate(funded, outputCount, feeRate) + minChange,
-  };
+  return { locks, total, fee, canCover: false };
 }
 
 function getMaximumSpend(feeRate = sendFeeRate) {
@@ -2102,11 +2080,10 @@ function getMaximumSpend(feeRate = sendFeeRate) {
     maximum,
     maximumRecipientSats(spendableValueSats(lock), estimateSpendFeeAtRate([lock], 1, feeRate)),
   ), 0);
-  const compatible = locks.filter(supportsMultiVaultSpend);
   let multiTotal = 0;
   let multiMaximum = 0;
   const selected = [];
-  for (const lock of compatible) {
+  for (const lock of locks) {
     selected.push(lock);
     multiTotal += spendableValueSats(lock);
     multiMaximum = Math.max(multiMaximum, maximumRecipientSats(multiTotal, estimateSpendFeeAtRate(selected, 1, feeRate)));
@@ -2194,9 +2171,7 @@ function renderAmountValidation() {
   validation.textContent = amount === null
     ? balanceInSats ? 'Enter a positive whole number of sats.' : 'Enter a positive BTC amount with up to 8 decimal places.'
     : valid ? '' : !currentSpend?.sourceCanCover
-      ? plan.legacyOnly
-        ? 'These older vaults can’t be combined in one send. Spend them individually or use new vaults for a combined send.'
-        : 'Not enough confirmed funds across compatible vaults for this amount, fees, and change.'
+      ? 'Not enough confirmed funds across compatible vaults for this amount, fees, and change.'
       : amount > getMaximumSpend()
         ? 'Amount exceeds the available spendable balance.'
       : plan.fee > 20_000
@@ -2867,9 +2842,7 @@ async function previewCurrentSpend() {
     if (!isRecipientAddressValid(destination, lock.networkId)) throw new Error(`Enter a valid ${networkNames[lock.networkId]} SegWit address.`);
     if (recipientSats === null) throw new Error('Enter a positive whole number of sats.');
     if (!plan.canCover) {
-      throw new Error(plan.legacyOnly
-        ? 'These older vaults can’t be combined in one send. Spend them individually or use new vaults for a combined send.'
-        : maxSpend
+      throw new Error(maxSpend
           ? 'Not enough confirmed funds across compatible vaults for this amount and the network fee.'
           : 'Not enough confirmed funds across compatible vaults for this amount, the network fee, and a fresh change vault.');
     }
@@ -2916,9 +2889,6 @@ async function previewCurrentSpend() {
         ? ' This vault has multiple confirmed outputs and cannot be spent with the current one-time signer.'
         : '';
       throw new Error(`The selected vault does not have one confirmed output with enough balance for this amount and the network fee.${note}`);
-    }
-    if (selectedInputs.length > 1 && selectedInputs.some(({ lock }) => !supportsMultiVaultSpend(lock))) {
-      throw new Error('These older PQSB vaults can only be spent one at a time.');
     }
     if (feeSats > 20_000) throw new Error(`Current estimated fee is ${sats(feeSats)}, above the 20,000 sat limit.`);
     const changeSats = maxSpend ? 0 : inputTotalSats - recipientSats - feeSats;
