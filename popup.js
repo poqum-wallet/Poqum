@@ -2,7 +2,7 @@ import { isValidSegwitAddress } from './src/bitcoin-address.js';
 import { mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from './src/history-merge.js';
 import { isSupportedDappUrl } from './src/dapp-origin.js';
 import { maximumRecipientSats } from './src/send-amount.js';
-import { supportsMultiVaultSpend } from './src/pqsb-spend-compatibility.js';
+import { isReusableReceiveVault, supportsMultiVaultSpend } from './src/pqsb-spend-compatibility.js';
 import { formatHiddenHistoryAmount, formatSignedHistoryAmount } from './src/history-amount.js';
 import { enableBiometricUnlock, getBiometricPassphrase, hasBiometricUnlock } from './src/biometric-unlock.js';
 import { isMainScrollAtTop } from './src/home-history-scroll.js';
@@ -1030,8 +1030,7 @@ function compareHistoryActivity(a, b) {
   return (directionOrder[historyDirection(a)] ?? 2) - (directionOrder[historyDirection(b)] ?? 2);
 }
 function availableReceiveLock(locks) {
-  return locks.find((lock) => !lock.spentBy && !lock.lock?.spent_by && !lock.spendCommitment
-    && Number(lock.balance?.confirmed || 0) + Number(lock.balance?.unconfirmed || 0) === 0);
+  return locks.find(isReusableReceiveVault);
 }
 
 function countsTowardTotalBalance(lock) {
@@ -2349,10 +2348,11 @@ async function openDappPaymentReview() {
   byId('send-amount').readOnly = true;
   byId('edit-recipient').hidden = true;
   document.querySelectorAll('.amount-chips [data-amount]').forEach((button) => { button.hidden = true; });
-  if (!currentSpend || !isRecipientAddressValid(dappPaymentDetails.address, dappPaymentDetails.networkId)) {
+  if (!isRecipientAddressValid(dappPaymentDetails.address, dappPaymentDetails.networkId)) {
     setSendStatus('This payment request has an invalid recipient for the connected Bitcoin network.');
     return;
   }
+  if (!currentSpend) return;
   setStage('amount');
   byId('send-amount').dispatchEvent(new Event('input', { bubbles: true }));
   if (!await loadSendFeeEstimate(currentSpend)) return;

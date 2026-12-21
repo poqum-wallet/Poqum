@@ -10,6 +10,7 @@ import { bindPendingDappConnection, isActivePendingDappRequest, isPendingDappReq
 import { DERIVATION_VERSION, deriveVaultEntropy, keyringFormat, normalizeRecoveryPhrase, seedFromRecoveryPhrase, signIdentityMessage } from './keyring.js';
 import { applyWalletDisplayMode, createDisplayModeQueue, WALLET_DISPLAY_MODE_KEY } from './display-mode.js';
 import { createLocalePreferenceCoordinator } from './locale-preference.js';
+import { supportsMultiVaultSpend } from './pqsb-spend-compatibility.js';
 
 let corePromise;
 let lockWriteQueue = Promise.resolve();
@@ -2150,6 +2151,9 @@ async function signSpend(message) {
     if (seenOutpoints.has(outpoint)) throw new Error('The same Bitcoin funding output cannot be selected more than once.');
     seenOutpoints.add(outpoint);
     fundingOutputs.push({ txid: input.txid.toLowerCase(), vout, amountSats });
+  }
+  if (inputs.length > 1 && inputs.some((input) => !supportsMultiVaultSpend(locks[input.lockId]))) {
+    throw new Error('A spend can only combine compatible PQSB vaults.');
   }
   const selectedInput = inputs[inputIndex];
   if (selectedInput.lockId !== message.lockId) throw new Error('The selected PQSB signer does not match the transaction input.');
