@@ -127,3 +127,38 @@ test('a rebuilt history row retains an in-flight check and receives its result',
   assert.equal(liveWrap.dataset.checkState, undefined);
   assert.equal(otherWrap.dataset.checkState, undefined);
 });
+
+for (const failingOperation of ['get', 'set']) {
+  test(`confirmed status is rendered when history storage ${failingOperation} fails`, async () => {
+    const tx = { txid: 'c'.repeat(64), networkId: 'testnet4', confirmed: false };
+    const checks = new Map();
+    let renders = 0;
+    let refreshes = 0;
+    const context = {
+      activeNetworkId: 'testnet4',
+      apiBases: { testnet4: 'https://explorer.example/api' },
+      fetchJsonWithTimeout: async () => ({ confirmed: true, block_height: 123, block_time: 456 }),
+      chrome: { storage: { local: {
+        get: async () => {
+          if (failingOperation === 'get') throw new Error('Storage unavailable');
+          return { 'history-key': { testnet4: [tx] } };
+        },
+        set: async () => { throw new Error('Storage unavailable'); },
+      } } },
+      HISTORY_KEY: 'history-key',
+      activity: [{ ...tx, direction: 'sent' }, { ...tx, direction: 'received' }],
+      historyConfirmationChecks: checks,
+      document: { querySelectorAll: () => [] },
+      renderHistory: () => { renders++; },
+      refreshBalances: async () => { refreshes++; },
+    };
+    const { checkTransactionConfirmation } = vm.runInNewContext(confirmationSource, context);
+    await checkTransactionConfirmation(tx);
+    assert.equal(tx.confirmed, true);
+    assert.equal(renders, 1);
+    assert.equal(refreshes, 1);
+    assert.equal(checks.size, 0);
+    assert.ok(context.activity.every((entry) => entry.confirmed));
+    assert.equal(context.activity[1].direction, 'received');
+  });
+}

@@ -1479,13 +1479,17 @@ async function checkTransactionConfirmation(tx) {
       tx.confirmed = true;
       tx.blockHeight = Number(status.block_height);
       tx.blockTime = Number(status.block_time || tx.blockTime || 0);
-      const saved = await chrome.storage.local.get(HISTORY_KEY);
-      const byNetwork = saved[HISTORY_KEY] && typeof saved[HISTORY_KEY] === 'object' ? saved[HISTORY_KEY] : {};
-      const entries = Array.isArray(byNetwork[networkId]) ? byNetwork[networkId] : [];
-      byNetwork[networkId] = entries.map((entry) => entry.txid === tx.txid
-        ? { ...entry, confirmed: true, blockHeight: tx.blockHeight, blockTime: tx.blockTime }
-        : entry);
-      await chrome.storage.local.set({ [HISTORY_KEY]: byNetwork });
+      try {
+        const saved = await chrome.storage.local.get(HISTORY_KEY);
+        const byNetwork = saved[HISTORY_KEY] && typeof saved[HISTORY_KEY] === 'object' ? saved[HISTORY_KEY] : {};
+        const entries = Array.isArray(byNetwork[networkId]) ? byNetwork[networkId] : [];
+        byNetwork[networkId] = entries.map((entry) => entry.txid === tx.txid
+          ? { ...entry, confirmed: true, blockHeight: tx.blockHeight, blockTime: tx.blockTime }
+          : entry);
+        await chrome.storage.local.set({ [HISTORY_KEY]: byNetwork });
+      } catch {
+        // The network confirmation remains valid if local persistence fails.
+      }
       activity = activity.map((entry) => entry.txid === tx.txid
         ? { ...entry, confirmed: true, blockHeight: tx.blockHeight, blockTime: tx.blockTime }
         : entry);
