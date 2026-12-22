@@ -7,8 +7,9 @@ const args = new Map();
 for (let i = 2; i < process.argv.length; i += 2) {
   const key = process.argv[i];
   const value = Number(process.argv[i + 1]);
-  if (!['--batches', '--attempts'].includes(key) || !Number.isSafeInteger(value) || value < 1) {
-    throw new Error('usage: node benchmarks/pqsb-search/benchmark.mjs [--batches N] [--attempts N]');
+  if (!['--batches', '--attempts'].includes(key) || !Number.isSafeInteger(value) || value < 1
+    || (key === '--attempts' && value > 2_000_000)) {
+    throw new Error('usage: node benchmarks/pqsb-search/benchmark.mjs [--batches N] [--attempts N (max 2000000)]');
   }
   args.set(key, value);
 }
