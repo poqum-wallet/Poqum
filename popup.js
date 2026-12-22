@@ -8,7 +8,8 @@ import { enableBiometricUnlock, getBiometricPassphrase, hasBiometricUnlock } fro
 import { isMainScrollAtTop } from './src/home-history-scroll.js';
 import { observeBalanceCardForRefreshPosition } from './src/home-refresh-position.js';
 import { initializeLocalization } from './src/localization.js';
-import { FIAT_CURRENCY_KEY, currencyGroups, currencyRadioIndex, fiatCurrencySymbol, formatFiatSats, freshFiatPrice, isFiatCurrency } from './src/fiat-currency.js';
+import { FIAT_CURRENCY_KEY, currencyGroups, fiatCurrencySymbol, formatFiatSats, freshFiatPrice, isFiatCurrency } from './src/fiat-currency.js';
+import { inertCurrencyBackground, moveCurrencyRadioFocus } from './src/currency-picker.js';
 
 const localization = await initializeLocalization();
 
@@ -156,7 +157,8 @@ let selectedCurrency = 'USD';
 const fiatPrices = new Map();
 let fiatRequestId = 0;
 let fiatLoadingCode = 'USD';
-let currencyInertSiblings = [];
+let restoreCurrencyBackground = null;
+let currencyDraft = null;
 let bitcoinPriceRequest = null;
 let connectedDappTabId = null;
 let connectedDappConnectionId = null;
@@ -1045,7 +1047,7 @@ function renderCurrencyOptions() {
 
 function updateCurrencyRadioStates() {
   const options = [...byId('currency-options').querySelectorAll('.currency-option')];
-  const selected = options.find((option) => option.dataset.currency === selectedCurrency);
+  const selected = options.find((option) => option.dataset.currency === (currencyDraft ?? selectedCurrency));
   const focusTarget = options.includes(document.activeElement) ? document.activeElement : selected || options[0];
   for (const option of options) {
     option.setAttribute('aria-checked', String(option === selected));
@@ -1053,21 +1055,23 @@ function updateCurrencyRadioStates() {
   }
 }
 
-function closeCurrencySheet() {
+function closeCurrencySheet(restoreFocus = true) {
   byId('currency-sheet').hidden = true;
-  for (const element of currencyInertSiblings) element.inert = false;
-  currencyInertSiblings = [];
+  restoreCurrencyBackground?.();
+  restoreCurrencyBackground = null;
+  currencyDraft = null;
   byId('currency-open').setAttribute('aria-expanded', 'false');
   byId('currency-search').value = '';
-  byId('currency-open').focus({ preventScroll: true });
+  if (restoreFocus) byId('currency-open').focus({ preventScroll: true });
 }
 
 byId('currency-open').addEventListener('click', () => {
+  currencyDraft = selectedCurrency;
   renderCurrencyOptions();
   byId('currency-sheet').hidden = false;
   const sheet = byId('currency-sheet');
-  currencyInertSiblings = [...document.body.children].filter((element) => element !== sheet && !element.inert);
-  for (const element of currencyInertSiblings) element.inert = true;
+  restoreCurrencyBackground?.();
+  restoreCurrencyBackground = inertCurrencyBackground(sheet);
   byId('currency-open').setAttribute('aria-expanded', 'true');
   byId('currency-search').focus();
 });
@@ -1083,11 +1087,10 @@ byId('currency-sheet').addEventListener('keydown', (event) => {
   const options = [...byId('currency-options').querySelectorAll('.currency-option')];
   const index = options.indexOf(document.activeElement);
   if (index >= 0) {
-    const next = currencyRadioIndex(index, options.length, event.key);
-    if (next >= 0) {
+    const next = moveCurrencyRadioFocus(options, document.activeElement, event.key);
+    if (next !== null) {
       event.preventDefault();
-      options[next].focus();
-      options[next].click();
+      currencyDraft = next;
       return;
     }
   }
@@ -1105,10 +1108,14 @@ byId('currency-sheet').addEventListener('keydown', (event) => {
     }
   }
 });
+new MutationObserver(() => {
+  if (byId('home-view').hidden && !byId('currency-sheet').hidden) closeCurrencySheet(false);
+}).observe(byId('home-view'), { attributes: true, attributeFilter: ['hidden'] });
 chrome.storage.onChanged?.addListener((changes, area) => {
   if (area !== 'local' || !changes[FIAT_CURRENCY_KEY]) return;
   const value = changes[FIAT_CURRENCY_KEY].newValue;
   selectedCurrency = isFiatCurrency(value) ? value : 'USD';
+  currencyDraft = selectedCurrency;
   if (!byId('currency-sheet').hidden) updateCurrencyRadioStates();
   fiatRequestId += 1;
   renderBalance();

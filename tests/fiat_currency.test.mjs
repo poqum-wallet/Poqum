@@ -39,8 +39,8 @@ test('currency radio navigation wraps and supports Home and End', () => {
 
 test('currency dialog contains focus and updates checked options on storage changes', async () => {
   const js = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
-  assert.match(js, /element\.inert = true/);
-  assert.match(js, /element\.inert = false/);
+  assert.match(js, /inertCurrencyBackground\(sheet\)/);
+  assert.match(js, /restoreCurrencyBackground\?\.\(\)/);
   assert.match(js, /if \(event\.key === 'Tab'\)/);
   assert.match(js, /if \(!byId\('currency-sheet'\)\.hidden\) updateCurrencyRadioStates\(\)/);
   assert.match(js, /option\.setAttribute\('aria-checked', String\(option === selected\)\)/);
