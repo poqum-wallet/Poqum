@@ -79,3 +79,30 @@ test('rate limiting persists a retry delay across cache instances', async () => 
   await other.refresh();
   assert.equal(calls, 2);
 });
+
+test('keeps the last quote through failures and replaces it after the backoff', async () => {
+  let time = 1000;
+  let calls = 0;
+  const storage = storageMock();
+  const cache = createFiatPriceCache({
+    storage, locks: null, now: () => time,
+    fetchPrice: async () => {
+      calls++;
+      if (calls === 2) throw new Error('Offline');
+      return { ok: true, json: async () => ({ bitcoin: { usd: calls * 100, eur: calls * 90 } }) };
+    },
+  });
+  const first = await cache.refresh();
+  time += FIAT_PRICE_TTL_MS;
+  assert.equal(await cache.read(), null);
+  assert.equal(await cache.refresh(), null);
+  assert.equal(cache.retryDelay(), 15_000);
+  assert.deepEqual((await cache.read({ allowStale: true })).prices, first.prices);
+  assert.equal(await cache.refresh(), null);
+  assert.equal(calls, 2);
+  time += 15_000;
+  const next = await cache.refresh();
+  assert.equal(next.prices.USD, 300);
+  assert.deepEqual((await cache.read()).prices, next.prices);
+  assert.equal(cache.retryDelay(), 0);
+});

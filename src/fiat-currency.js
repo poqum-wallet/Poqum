@@ -45,5 +45,10 @@ export function currencyRadioIndex(index, count, key) {
 export function formatFiatSats(sats, code, price, { allowZero = false } = {}) {
   if (code === 'none' || !isFiatCurrency(code) || !Number.isFinite(price)
     || price < 0 || (price === 0 && !allowZero)) return '';
-  return `≈ ${new Intl.NumberFormat('en-US', { style: 'currency', currency: code }).format(Number(sats) / 100_000_000 * price)} ${code}`;
+  const { minimumFractionDigits, maximumFractionDigits } = new Intl.NumberFormat('en-US', {
+    style: 'currency', currency: code,
+  }).resolvedOptions();
+  const amount = new Intl.NumberFormat('en-US', { minimumFractionDigits, maximumFractionDigits })
+    .format(Number(sats) / 100_000_000 * price);
+  return `≈ ${fiatCurrencySymbol(code)}${amount} ${code}`;
 }

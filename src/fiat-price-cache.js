@@ -7,10 +7,13 @@ export const FIAT_PRICE_URL = `https://api.coingecko.com/api/v3/simple/price?ids
 
 export function createFiatPriceCache({ storage, fetchPrice = (...args) => fetch(...args), now = Date.now, locks = globalThis.navigator?.locks }) {
   let pending = null;
-  async function read() {
+  let retryAfter = 0;
+  async function read({ allowStale = false } = {}) {
     const stored = await storage.get(FIAT_PRICE_CACHE_KEY);
     const cache = stored[FIAT_PRICE_CACHE_KEY];
-    if (!cache || !freshFiatPrice({ price: cache.prices?.USD, fetchedAt: cache.fetchedAt }, FIAT_PRICE_TTL_MS, now())) return null;
+    if (!cache || !Number.isFinite(cache.prices?.USD) || cache.prices.USD <= 0
+      || !Number.isFinite(cache.fetchedAt) || cache.fetchedAt > now()) return null;
+    if (!allowStale && !freshFiatPrice({ price: cache.prices.USD, fetchedAt: cache.fetchedAt }, FIAT_PRICE_TTL_MS, now())) return null;
     return cache;
   }
   async function refresh() {
@@ -19,7 +22,8 @@ export function createFiatPriceCache({ storage, fetchPrice = (...args) => fetch(
       const stored = await storage.get(FIAT_PRICE_CACHE_KEY);
       const cache = stored[FIAT_PRICE_CACHE_KEY];
       if (cache && freshFiatPrice({ price: cache.prices?.USD, fetchedAt: cache.fetchedAt }, FIAT_PRICE_TTL_MS, now())) return cache;
-      if (Number(cache?.retryAfter) > now()) return null;
+      retryAfter = Math.max(retryAfter, Number(cache?.retryAfter) || 0);
+      if (retryAfter > now()) return null;
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 8_000);
       try {
@@ -42,6 +46,7 @@ export function createFiatPriceCache({ storage, fetchPrice = (...args) => fetch(
         }
         if (!prices.USD) throw new Error('Invalid Bitcoin price response');
         const next = { prices, fetchedAt: now() };
+        retryAfter = 0;
         try {
           await storage.set({ [FIAT_PRICE_CACHE_KEY]: next });
         } catch {
@@ -51,7 +56,12 @@ export function createFiatPriceCache({ storage, fetchPrice = (...args) => fetch(
       } catch (error) {
         const failures = Math.min(6, (Number(cache?.failures) || 0) + 1);
         const delay = error.retryMs || Math.min(300_000, 15_000 * 2 ** (failures - 1));
-        await storage.set({ [FIAT_PRICE_CACHE_KEY]: { ...cache, failures, retryAfter: now() + delay } });
+        retryAfter = now() + delay;
+        try {
+          await storage.set({ [FIAT_PRICE_CACHE_KEY]: { ...cache, failures, retryAfter } });
+        } catch {
+          // Keep the retry delay in memory if storage is unavailable.
+        }
         return null;
       } finally {
         clearTimeout(timeout);
@@ -62,5 +72,5 @@ export function createFiatPriceCache({ storage, fetchPrice = (...args) => fetch(
     try { return await pending; }
     finally { pending = null; }
   }
-  return { read, refresh };
+  return { read, refresh, retryDelay: () => Math.max(0, retryAfter - now()) };
 }

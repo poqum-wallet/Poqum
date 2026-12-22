@@ -15,6 +15,9 @@ test('currency picker groups popular currencies and searches by code or name', (
 test('fiat amounts use the selected currency and support hiding values', () => {
   assert.equal(formatFiatSats(100_000_000, 'USD', 12345), '≈ $12,345.00 USD');
   assert.equal(formatFiatSats(100_000_000, 'JPY', 12345), '≈ ¥12,345 JPY');
+  assert.equal(formatFiatSats(100_000_000, 'TRY', 824.26), '≈ ₺824.26 TRY');
+  assert.equal(formatFiatSats(100_000_000, 'EUR', 15.98), '≈ €15.98 EUR');
+  assert.equal(formatFiatSats(100_000_000, 'CAD', 15.98), '≈ C$15.98 CAD');
   assert.equal(formatFiatSats(100_000_000, 'none', 12345), '');
   assert.equal(formatFiatSats(100_000_000, 'EUR', undefined), '');
   assert.equal(formatFiatSats(100_000_000, 'USD', 0), '');
