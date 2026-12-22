@@ -16,8 +16,9 @@ for (let i = 2; i < process.argv.length; i += 2) {
 const batches = args.get('--batches') ?? 8;
 const attemptsPerBatch = args.get('--attempts') ?? 500_000;
 const lastStartSequence = 1 + (batches - 1) * attemptsPerBatch;
-if (lastStartSequence > 0x7fff_ffff) {
-  throw new Error('--batches and --attempts put the last batch past the engine sequence limit (0x7fffffff).');
+const lastRequestedSequence = lastStartSequence + attemptsPerBatch - 1;
+if (lastRequestedSequence > 0x7fff_ffff) {
+  throw new Error('--batches and --attempts put the requested search past the engine sequence limit (0x7fffffff).');
 }
 
 const wasmBytes = await readFile(wasmPath);
