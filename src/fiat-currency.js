@@ -27,7 +27,23 @@ export function currencyGroups(query = '') {
   ];
 }
 
-export function formatFiatSats(sats, code, price) {
-  if (code === 'none' || !isFiatCurrency(code) || !Number.isFinite(price) || price < 0) return '';
+export function freshFiatPrice(quote, ttl, now = Date.now()) {
+  if (!Number.isFinite(quote?.price) || quote.price <= 0 || !Number.isFinite(quote.fetchedAt)
+    || quote.fetchedAt > now || now - quote.fetchedAt >= ttl) return 0;
+  return quote.price;
+}
+
+export function currencyRadioIndex(index, count, key) {
+  if (!count) return -1;
+  if (key === 'ArrowRight' || key === 'ArrowDown') return (index + 1) % count;
+  if (key === 'ArrowLeft' || key === 'ArrowUp') return (index - 1 + count) % count;
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  return -1;
+}
+
+export function formatFiatSats(sats, code, price, { allowZero = false } = {}) {
+  if (code === 'none' || !isFiatCurrency(code) || !Number.isFinite(price)
+    || price < 0 || (price === 0 && !allowZero)) return '';
   return `≈ ${new Intl.NumberFormat('en-US', { style: 'currency', currency: code }).format(Number(sats) / 100_000_000 * price)} ${code}`;
 }

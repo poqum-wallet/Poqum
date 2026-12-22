@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { currencyGroups, fiatCurrencySymbol, formatFiatSats, isFiatCurrency } from '../src/fiat-currency.js';
+import { currencyGroups, currencyRadioIndex, fiatCurrencySymbol, formatFiatSats, freshFiatPrice, isFiatCurrency } from '../src/fiat-currency.js';
 
 test('currency picker groups popular currencies and searches by code or name', () => {
   const groups = currencyGroups();
@@ -17,7 +17,33 @@ test('fiat amounts use the selected currency and support hiding values', () => {
   assert.equal(formatFiatSats(100_000_000, 'JPY', 12345), '≈ ¥12,345 JPY');
   assert.equal(formatFiatSats(100_000_000, 'none', 12345), '');
   assert.equal(formatFiatSats(100_000_000, 'EUR', undefined), '');
+  assert.equal(formatFiatSats(100_000_000, 'USD', 0), '');
+  assert.equal(formatFiatSats(100_000_000, 'USD', 0, { allowZero: true }), '≈ $0.00 USD');
   assert.equal(isFiatCurrency('unsupported'), false);
+});
+
+test('fiat quotes expire at the freshness limit', () => {
+  assert.equal(freshFiatPrice({ price: 10, fetchedAt: 1000 }, 60, 1059), 10);
+  assert.equal(freshFiatPrice({ price: 10, fetchedAt: 1000 }, 60, 1060), 0);
+  assert.equal(freshFiatPrice({ price: 10, fetchedAt: 1100 }, 60, 1060), 0);
+  assert.equal(freshFiatPrice(undefined, 60, 1060), 0);
+});
+
+test('currency radio navigation wraps and supports Home and End', () => {
+  assert.equal(currencyRadioIndex(2, 3, 'ArrowDown'), 0);
+  assert.equal(currencyRadioIndex(0, 3, 'ArrowLeft'), 2);
+  assert.equal(currencyRadioIndex(1, 3, 'Home'), 0);
+  assert.equal(currencyRadioIndex(1, 3, 'End'), 2);
+  assert.equal(currencyRadioIndex(0, 0, 'ArrowRight'), -1);
+});
+
+test('currency dialog contains focus and updates checked options on storage changes', async () => {
+  const js = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
+  assert.match(js, /element\.inert = true/);
+  assert.match(js, /element\.inert = false/);
+  assert.match(js, /if \(event\.key === 'Tab'\)/);
+  assert.match(js, /if \(!byId\('currency-sheet'\)\.hidden\) updateCurrencyRadioStates\(\)/);
+  assert.match(js, /option\.setAttribute\('aria-checked', String\(option === selected\)\)/);
 });
 
 test('Home includes an accessible currency sheet and search', async () => {

@@ -8,7 +8,7 @@ import { enableBiometricUnlock, getBiometricPassphrase, hasBiometricUnlock } fro
 import { isMainScrollAtTop } from './src/home-history-scroll.js';
 import { observeBalanceCardForRefreshPosition } from './src/home-refresh-position.js';
 import { initializeLocalization } from './src/localization.js';
-import { FIAT_CURRENCY_KEY, currencyGroups, fiatCurrencySymbol, formatFiatSats, isFiatCurrency } from './src/fiat-currency.js';
+import { FIAT_CURRENCY_KEY, currencyGroups, currencyRadioIndex, fiatCurrencySymbol, formatFiatSats, freshFiatPrice, isFiatCurrency } from './src/fiat-currency.js';
 
 const localization = await initializeLocalization();
 
@@ -156,6 +156,7 @@ let selectedCurrency = 'USD';
 const fiatPrices = new Map();
 let fiatRequestId = 0;
 let fiatLoadingCode = 'USD';
+let currencyInertSiblings = [];
 let bitcoinPriceRequest = null;
 let connectedDappTabId = null;
 let connectedDappConnectionId = null;
@@ -959,8 +960,8 @@ function usdForSats(amountSats, networkId = activeNetworkId) {
 function homeFiatForSats(amountSats) {
   if (selectedCurrency === 'none') return 'Show fiat value';
   const price = activeNetworkId !== 'mainnet' ? 0
-    : selectedCurrency === 'USD' ? btcUsdPrice : fiatPrices.get(selectedCurrency);
-  return formatFiatSats(amountSats, selectedCurrency, price) || selectedCurrency;
+    : selectedCurrency === 'USD' ? btcUsdPrice : freshFiatPrice(fiatPrices.get(selectedCurrency), BTC_PRICE_CACHE_TTL_MS);
+  return formatFiatSats(amountSats, selectedCurrency, price, { allowZero: activeNetworkId !== 'mainnet' }) || selectedCurrency;
 }
 
 async function refreshHomeFiatPrice() {
@@ -976,7 +977,10 @@ async function refreshHomeFiatPrice() {
     );
     const price = Number(data?.bitcoin?.[code.toLowerCase()]);
     if (requestId !== fiatRequestId || !Number.isFinite(price) || price <= 0) return;
-    fiatPrices.set(code, price);
+    fiatPrices.set(code, { price, fetchedAt: Date.now() });
+    setTimeout(() => {
+      if (selectedCurrency === code && activeNetworkId === 'mainnet') renderBalance();
+    }, BTC_PRICE_CACHE_TTL_MS);
     renderBalance();
   } catch {
     // The Home balance remains available when the fiat price cannot be loaded.
@@ -1003,6 +1007,7 @@ function renderCurrencyOptions() {
       const option = document.createElement('button');
       option.type = 'button';
       option.className = 'currency-option';
+      option.dataset.currency = currency.code;
       option.setAttribute('role', 'radio');
       option.setAttribute('aria-checked', String(currency.code === selectedCurrency));
       const symbol = document.createElement('span');
@@ -1035,10 +1040,23 @@ function renderCurrencyOptions() {
       list.append(option);
     }
   }
+  updateCurrencyRadioStates();
+}
+
+function updateCurrencyRadioStates() {
+  const options = [...byId('currency-options').querySelectorAll('.currency-option')];
+  const selected = options.find((option) => option.dataset.currency === selectedCurrency);
+  const focusTarget = options.includes(document.activeElement) ? document.activeElement : selected || options[0];
+  for (const option of options) {
+    option.setAttribute('aria-checked', String(option === selected));
+    option.tabIndex = option === focusTarget ? 0 : -1;
+  }
 }
 
 function closeCurrencySheet() {
   byId('currency-sheet').hidden = true;
+  for (const element of currencyInertSiblings) element.inert = false;
+  currencyInertSiblings = [];
   byId('currency-open').setAttribute('aria-expanded', 'false');
   byId('currency-search').value = '';
   byId('currency-open').focus({ preventScroll: true });
@@ -1047,6 +1065,9 @@ function closeCurrencySheet() {
 byId('currency-open').addEventListener('click', () => {
   renderCurrencyOptions();
   byId('currency-sheet').hidden = false;
+  const sheet = byId('currency-sheet');
+  currencyInertSiblings = [...document.body.children].filter((element) => element !== sheet && !element.inert);
+  for (const element of currencyInertSiblings) element.inert = true;
   byId('currency-open').setAttribute('aria-expanded', 'true');
   byId('currency-search').focus();
 });
@@ -1057,12 +1078,38 @@ byId('currency-sheet').addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     event.preventDefault();
     closeCurrencySheet();
+    return;
+  }
+  const options = [...byId('currency-options').querySelectorAll('.currency-option')];
+  const index = options.indexOf(document.activeElement);
+  if (index >= 0) {
+    const next = currencyRadioIndex(index, options.length, event.key);
+    if (next >= 0) {
+      event.preventDefault();
+      options[next].focus();
+      options[next].click();
+      return;
+    }
+  }
+  if (event.key === 'Tab') {
+    const focusable = [...byId('currency-sheet').querySelector('.currency-panel').querySelectorAll('button, input')]
+      .filter((element) => element.tabIndex >= 0 && !element.disabled);
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first?.focus();
+    }
   }
 });
 chrome.storage.onChanged?.addListener((changes, area) => {
   if (area !== 'local' || !changes[FIAT_CURRENCY_KEY]) return;
   const value = changes[FIAT_CURRENCY_KEY].newValue;
   selectedCurrency = isFiatCurrency(value) ? value : 'USD';
+  if (!byId('currency-sheet').hidden) updateCurrencyRadioStates();
   fiatRequestId += 1;
   renderBalance();
   void refreshHomeFiatPrice();
@@ -1201,7 +1248,7 @@ function renderBalance() {
     ? '••••••••'
     : balanceInSats ? Number(total).toLocaleString() : (total / 100_000_000).toFixed(8);
   const balanceUsd = byId('total-balance-usd');
-  const fiatPrice = selectedCurrency === 'USD' ? btcUsdPrice : fiatPrices.get(selectedCurrency);
+  const fiatPrice = selectedCurrency === 'USD' ? btcUsdPrice : freshFiatPrice(fiatPrices.get(selectedCurrency), BTC_PRICE_CACHE_TTL_MS);
   const showFiatSkeleton = !balanceHidden && activeNetworkId === 'mainnet'
     && selectedCurrency !== 'none' && fiatLoadingCode === selectedCurrency && !(fiatPrice > 0);
   balanceUsd.setAttribute('aria-busy', String(showFiatSkeleton));
