@@ -171,6 +171,36 @@ main::-webkit-scrollbar { display: none; }
 .balance-amount { display: flex; flex-direction: column; gap: 4px; }
 .balance-card h1 { margin: 0; display: flex; align-items: baseline; gap: 8px; font-size: 38px; font-weight: 600; letter-spacing: -.03em; line-height: 1.1; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .balance-fiat { min-height: 16px; color: #a9a7bd; font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.currency-open { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; cursor: pointer; text-align: left; }
+.currency-open * { cursor: pointer; }
+.currency-open svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.currency-open [aria-busy="true"] { display: inline-flex; align-items: center; gap: 4px; }
+.currency-open .fiat-loading { display: inline-block; width: 100px; height: 14px; border-radius: 5px; background: linear-gradient(90deg, #292640 25%, #413b63 50%, #292640 75%); background-size: 200% 100%; animation: fiat-skeleton 1.4s ease-in-out infinite; }
+@keyframes fiat-skeleton { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .currency-open .fiat-loading { animation: none; } }
+.currency-panel { position: relative; width: 100%; height: min(540px, 92%); box-sizing: border-box; padding: 10px 20px 18px; border: 1px solid #2f2d5c; border-bottom: 0; border-radius: 26px 26px 0 0; background: #14131f; display: flex; flex-direction: column; animation: network-sheet-in .26s cubic-bezier(.2,.9,.3,1) both; }
+html.fullscreen .currency-panel { width: min(380px, 100%); }
+.currency-handle { width: 40px; height: 4px; border-radius: 2px; background: #34305a; margin: 0 auto 14px; flex: none; }
+.currency-header { display: flex; align-items: center; justify-content: space-between; flex: none; }
+.currency-header h2 { margin: 0; font-size: 20px; font-weight: 700; color: #f1efe9; }
+.currency-header p { margin: 2px 0 0; font-size: 13px; color: #a9a7bd; }
+.currency-close { width: 34px; height: 34px; border-radius: 11px; border: 1px solid #26243a; background: #0f0e1a; color: #c9c7e3; display: grid; place-items: center; padding: 0; }
+.currency-close svg, .currency-search svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.currency-search { position: relative; margin-top: 12px; flex: none; }
+.currency-search svg { position: absolute; left: 14px; top: 14px; color: #8a8ca6; pointer-events: none; }
+.currency-search input { width: 100%; height: 46px; box-sizing: border-box; border-radius: 14px; border: 1px solid #26243a; background: #0f0e1a; color: #f1efe9; padding: 0 14px 0 40px; font: 500 15px Inter, sans-serif; }
+.currency-options { flex: 1; min-height: 0; overflow: auto; margin: 8px -8px 0; padding: 0 8px; scrollbar-width: thin; scrollbar-color: #34305a transparent; }
+.currency-group-label { font: 500 10.5px/14px 'JetBrains Mono', monospace; letter-spacing: .14em; color: #6d6b8c; margin: 12px 4px 4px; }
+.currency-option { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px; border-radius: 14px; border: 0; color: #f1efe9; text-align: left; background: none; }
+.currency-option[aria-checked="true"] { background: rgba(111,120,255,.13); }
+.currency-option:hover { background: rgba(111,120,255,.1); }
+.currency-symbol { width: 34px; height: 34px; border-radius: 50%; background: #1b1a3a; border: 1px solid #34305a; display: grid; place-items: center; font-size: 15px; font-weight: 700; color: #cfc6ff; flex: none; }
+.currency-copy { flex: 1; display: flex; flex-direction: column; }
+.currency-copy strong { font-size: 15px; font-weight: 600; }
+.currency-copy small { font-size: 12.5px; color: #8a8ca6; }
+.currency-radio { width: 22px; height: 22px; border-radius: 50%; box-sizing: border-box; flex: none; border: 2px solid #3a3860; }
+.currency-option[aria-checked="true"] .currency-radio { border-color: #6f78ff; background: radial-gradient(circle, #8d9bff 0 4.5px, transparent 5px); }
+@media (prefers-reduced-motion: reduce) { .currency-panel { animation: none; } }
 .balance-unit-toggle { padding: 0; border: 0; color: #8b89a6; background: transparent; font-size: 14px; font-weight: 500; letter-spacing: 0; cursor: pointer; }
 .balance-unit-toggle:hover { color: #c9c7e3; }
 .balance-unit-toggle:focus-visible { border-radius: 4px; outline: 2px solid #8b5cf6; outline-offset: 3px; }
