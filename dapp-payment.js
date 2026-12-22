@@ -3,6 +3,9 @@ import { chooseDappPaymentInputs } from './src/dapp-payment-planner.js';
 import { supportsMultiVaultSpend } from './src/pqsb-spend-compatibility.js';
 import { randomIntegerBelow } from './src/secure-random.js';
 import { initializeLocalization } from './src/localization.js';
+import { createFiatPriceCache } from './src/fiat-price-cache.js';
+
+const fiatPriceCache = createFiatPriceCache({ storage: chrome.storage.local });
 
 let localization = { t: (message) => message };
 const localizationReady = initializeLocalization().then((instance) => {
@@ -162,13 +165,8 @@ async function loadFiatPrice() {
     return;
   }
   try {
-    const stored = await chrome.storage.local.get('pq-wallet-btc-usd-cache-v1');
-    const cached = stored['pq-wallet-btc-usd-cache-v1'];
-    if (Number(cached?.price) > 0 && Date.now() - Number(cached.fetchedAt || 0) < 60_000) btcUsdPrice = Number(cached.price);
-    if (!btcUsdPrice) {
-      const price = await fetchJson('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd', 8_000);
-      btcUsdPrice = Number(price?.bitcoin?.usd) || 0;
-    }
+    const cache = await fiatPriceCache.refresh();
+    btcUsdPrice = Number(cache?.prices?.USD) || 0;
     if (btcUsdPrice > 0) {
       byId('amount-fiat').textContent = `≈ $${(details.amountSats / 100_000_000 * btcUsdPrice).toFixed(2)} USD`;
       byId('amount-fiat').hidden = false;

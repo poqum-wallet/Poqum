@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 import { supportsMultiVaultSpend } from '../src/pqsb-spend-compatibility.js';
+import { createFiatPriceCache } from '../src/fiat-price-cache.js';
 
 const paymentSource = (await readFile(new URL('../dapp-payment.js', import.meta.url), 'utf8'))
   .replace(/^import .*;\n/gm, '');
@@ -68,6 +69,7 @@ test('opening payment review checks the fee without renewing the session or crea
   };
 
   vm.runInNewContext(paymentSource, {
+    createFiatPriceCache,
     AbortController,
     URL,
     URLSearchParams,

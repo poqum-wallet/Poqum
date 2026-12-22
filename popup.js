@@ -10,6 +10,7 @@ import { observeBalanceCardForRefreshPosition } from './src/home-refresh-positio
 import { initializeLocalization } from './src/localization.js';
 import { FIAT_CURRENCY_KEY, currencyGroups, fiatCurrencySymbol, formatFiatSats, freshFiatPrice, isFiatCurrency } from './src/fiat-currency.js';
 import { inertCurrencyBackground, moveCurrencyRadioFocus } from './src/currency-picker.js';
+import { createFiatPriceCache, FIAT_PRICE_CACHE_KEY, FIAT_PRICE_TTL_MS } from './src/fiat-price-cache.js';
 
 const localization = await initializeLocalization();
 
@@ -86,9 +87,8 @@ const LEVEL_KEY = 'pq-wallet-default-pqsb-level-v1';
 const BALANCE_UNIT_KEY = 'pq-wallet-balance-unit-sats-v1';
 const HISTORY_KEY = 'pq-wallet-transaction-history-v1';
 const SNAPSHOT_KEY = 'pq-wallet-network-snapshots-v1';
-const BTC_PRICE_CACHE_KEY = 'pq-wallet-btc-usd-cache-v1';
 const BALANCE_PROVIDER_PREFERENCE_KEY = 'pq-wallet-balance-provider-preference-v1';
-const BTC_PRICE_CACHE_TTL_MS = 60_000;
+const BTC_PRICE_CACHE_TTL_MS = FIAT_PRICE_TTL_MS;
 const SUPPORTED_LEVELS = [64, 72, 80, 87, 88, 95];
 const explorerBases = {
   mainnet: 'https://mempool.space/address/',
@@ -155,8 +155,9 @@ let refreshIndicatorRequestGeneration = 0;
 let btcUsdPrice = 0;
 let selectedCurrency = 'USD';
 const fiatPrices = new Map();
-let fiatRequestId = 0;
 let fiatLoadingCode = 'USD';
+const fiatPriceCache = createFiatPriceCache({ storage: chrome.storage.local });
+let fiatExpiryTimer = null;
 let restoreCurrencyBackground = null;
 let currencyDraft = null;
 let bitcoinPriceRequest = null;
@@ -966,33 +967,6 @@ function homeFiatForSats(amountSats) {
   return formatFiatSats(amountSats, selectedCurrency, price, { allowZero: activeNetworkId !== 'mainnet' }) || selectedCurrency;
 }
 
-async function refreshHomeFiatPrice() {
-  const code = selectedCurrency;
-  if (code === 'none' || code === 'USD' || activeNetworkId !== 'mainnet') return;
-  const requestId = ++fiatRequestId;
-  fiatLoadingCode = code;
-  renderBalance();
-  try {
-    const data = await fetchJsonWithTimeout(
-      `https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=${code.toLowerCase()}`,
-      8_000, 'Bitcoin price',
-    );
-    const price = Number(data?.bitcoin?.[code.toLowerCase()]);
-    if (requestId !== fiatRequestId || !Number.isFinite(price) || price <= 0) return;
-    fiatPrices.set(code, { price, fetchedAt: Date.now() });
-    setTimeout(() => {
-      if (selectedCurrency === code && activeNetworkId === 'mainnet') renderBalance();
-    }, BTC_PRICE_CACHE_TTL_MS);
-    renderBalance();
-  } catch {
-    // The Home balance remains available when the fiat price cannot be loaded.
-  } finally {
-    if (requestId === fiatRequestId) {
-      fiatLoadingCode = null;
-      renderBalance();
-    }
-  }
-}
 
 function renderCurrencyOptions() {
   const list = byId('currency-options');
@@ -1031,10 +1005,9 @@ function renderCurrencyOptions() {
         try {
           await chrome.storage.local.set({ [FIAT_CURRENCY_KEY]: currency.code });
           selectedCurrency = currency.code;
-          fiatRequestId += 1;
           renderBalance();
           closeCurrencySheet();
-          void refreshHomeFiatPrice();
+          void refreshBitcoinPrice();
         } catch {
           // Keep the picker open if the preference could not be saved.
         }
@@ -1112,82 +1085,54 @@ new MutationObserver(() => {
   if (byId('home-view').hidden && !byId('currency-sheet').hidden) closeCurrencySheet(false);
 }).observe(byId('home-view'), { attributes: true, attributeFilter: ['hidden'] });
 chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area === 'local' && changes[FIAT_PRICE_CACHE_KEY]?.newValue?.prices) {
+    void fiatPriceCache.read().then((cache) => { if (cache) applyFiatQuotes(cache); }).catch(() => {});
+  }
   if (area !== 'local' || !changes[FIAT_CURRENCY_KEY]) return;
   const value = changes[FIAT_CURRENCY_KEY].newValue;
   selectedCurrency = isFiatCurrency(value) ? value : 'USD';
   currencyDraft = selectedCurrency;
   if (!byId('currency-sheet').hidden) updateCurrencyRadioStates();
-  fiatRequestId += 1;
   renderBalance();
-  void refreshHomeFiatPrice();
+  void refreshBitcoinPrice();
 });
-async function loadCachedBitcoinPrice() {
-  const stored = await chrome.storage.local.get(BTC_PRICE_CACHE_KEY);
-  const cached = stored[BTC_PRICE_CACHE_KEY];
-  if (Number.isFinite(Number(cached?.price)) && Number(cached.price) > 0
-    && Date.now() - Number(cached.fetchedAt || 0) < BTC_PRICE_CACHE_TTL_MS) {
-    btcUsdPrice = Number(cached.price);
-    renderHistory();
-    renderBalance();
-    if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
-  } else {
-    btcUsdPrice = 0;
-    renderHistory();
-    renderBalance();
+function applyFiatQuotes(cache) {
+  btcUsdPrice = Number(cache?.prices?.USD) || 0;
+  fiatPrices.clear();
+  if (cache) {
+    for (const [code, price] of Object.entries(cache.prices)) {
+      fiatPrices.set(code, { price, fetchedAt: cache.fetchedAt });
+    }
   }
-  return cached;
+  clearTimeout(fiatExpiryTimer);
+  if (cache) {
+    fiatExpiryTimer = setTimeout(() => {
+      applyFiatQuotes(null);
+      if (!byId('home-view').hidden && activeNetworkId === 'mainnet') void refreshBitcoinPrice();
+    }, Math.max(0, cache.fetchedAt + BTC_PRICE_CACHE_TTL_MS - Date.now()));
+  }
+  renderHistory();
+  renderBalance();
+  if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
 }
-async function refreshBitcoinPrice({ force = false } = {}) {
-  void refreshHomeFiatPrice();
+
+async function loadCachedBitcoinPrice() {
+  const cached = await fiatPriceCache.read().catch(() => null);
+  applyFiatQuotes(cached);
+}
+
+async function refreshBitcoinPrice() {
   if (bitcoinPriceRequest) return bitcoinPriceRequest;
-  bitcoinPriceRequest = (async () => {
-    const stored = await chrome.storage.local.get(BTC_PRICE_CACHE_KEY);
-    const cached = stored[BTC_PRICE_CACHE_KEY];
-    const cachedAt = Number(cached?.fetchedAt || 0);
-    if (!force && Number.isFinite(Number(cached?.price)) && Number(cached.price) > 0
-      && Date.now() - cachedAt < BTC_PRICE_CACHE_TTL_MS) {
-      btcUsdPrice = Number(cached.price);
-      renderHistory();
-      renderBalance();
-      if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
-      return btcUsdPrice;
-    }
-    try {
-      const priceData = await fetchJsonWithTimeout(
-        'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd',
-        8_000,
-        'Bitcoin price',
-      );
-      const price = Number(priceData?.bitcoin?.usd);
-      if (!Number.isFinite(price) || price <= 0) throw new Error('CoinGecko returned an invalid Bitcoin price.');
-      btcUsdPrice = price;
-      await chrome.storage.local.set({
-        [BTC_PRICE_CACHE_KEY]: { price, fetchedAt: Date.now() },
-      });
-      renderHistory();
-      renderBalance();
-      if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
-      return price;
-    } catch {
-      if (Number.isFinite(Number(cached?.price)) && Number(cached.price) > 0
-        && Date.now() - cachedAt < BTC_PRICE_CACHE_TTL_MS) {
-        btcUsdPrice = Number(cached.price);
-        renderHistory();
-        renderBalance();
-        if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
-        return btcUsdPrice;
-      }
-      btcUsdPrice = 0;
-      renderHistory();
-      renderBalance();
-      if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
-      return 0;
-    }
-  })();
-  try { return await bitcoinPriceRequest; }
-  finally {
+  fiatLoadingCode = selectedCurrency;
+  bitcoinPriceRequest = fiatPriceCache.refresh().catch(() => null);
+  renderBalance();
+  try {
+    const cache = await bitcoinPriceRequest;
+    applyFiatQuotes(cache);
+    return btcUsdPrice;
+  } finally {
     bitcoinPriceRequest = null;
-    if (fiatLoadingCode === 'USD') fiatLoadingCode = null;
+    fiatLoadingCode = null;
     renderBalance();
   }
 }
@@ -1694,7 +1639,7 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
   const refreshController = new AbortController();
   const refreshTimeout = setTimeout(() => refreshController.abort(), 20_000);
   if (indicatorRequestId !== null) setRefreshIndicator('refreshing', { showChecking });
-  void refreshBitcoinPrice({ force: true });
+  void refreshBitcoinPrice();
   try {
     const lockResult = await sendMessageWithTimeout(
       { type: 'pqsb:get-locks' },
@@ -2823,7 +2768,7 @@ byId('network').addEventListener('change', async () => {
   await loadLocks();
   renderVaults();
   renderDrawerAddresses();
-  void refreshBitcoinPrice({ force: true });
+  void refreshBitcoinPrice();
   if (currentLocks.length) refreshBalances();
 });
 byId('drawer-network-open').addEventListener('click', () => setNetworkSheetOpen(true));
@@ -4345,7 +4290,7 @@ async function initializeWalletContent({ revealFrom = null, isCurrent = () => tr
   renderDrawerNetwork();
   await loadCachedBitcoinPrice();
   if (!isCurrent()) return;
-  void refreshBitcoinPrice({ force: true });
+  void refreshBitcoinPrice();
   const locks = await loadLocks();
   if (!isCurrent()) return;
   void refreshConnectedDappBadge();

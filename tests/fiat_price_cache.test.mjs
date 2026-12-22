@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createFiatPriceCache, FIAT_PRICE_CACHE_KEY, FIAT_PRICE_URL, FIAT_PRICE_TTL_MS } from '../src/fiat-price-cache.js';
+import { FIAT_CURRENCIES } from '../src/fiat-currency.js';
+
+function storageMock() {
+  const data = {};
+  return {
+    async get(key) { return { [key]: data[key] }; },
+    async set(values) { Object.assign(data, values); },
+  };
+}
+
+test('all supported currencies share one request and a 60 second cache', async () => {
+  let time = 1000;
+  let calls = 0;
+  const storage = storageMock();
+  const prices = Object.fromEntries(FIAT_CURRENCIES.map(({ code }) => [code.toLowerCase(), 100]));
+  const cache = createFiatPriceCache({
+    storage, locks: null, now: () => time,
+    fetchPrice: async (url) => {
+      calls += 1;
+      assert.equal(url, FIAT_PRICE_URL);
+      for (const { code } of FIAT_CURRENCIES) assert.ok(url.includes(code.toLowerCase()));
+      return { ok: true, json: async () => ({ bitcoin: prices }) };
+    },
+  });
+  const [a, b] = await Promise.all([cache.refresh(), cache.refresh()]);
+  assert.deepEqual(a, b);
+  assert.equal(calls, 1);
+  assert.equal(a.prices.JPY, 100);
+  time += FIAT_PRICE_TTL_MS - 1;
+  assert.equal((await cache.refresh()).prices.EUR, 100);
+  assert.equal(calls, 1);
+  time += 1;
+  await cache.refresh();
+  assert.equal(calls, 2);
+});
+
+test('rate limiting persists a retry delay across cache instances', async () => {
+  let time = 1000;
+  let calls = 0;
+  const storage = storageMock();
+  const options = {
+    storage, locks: null, now: () => time,
+    fetchPrice: async () => {
+      calls += 1;
+      return { ok: false, status: 429, headers: new Headers({ 'Retry-After': '120' }) };
+    },
+  };
+  assert.equal(await createFiatPriceCache(options).refresh(), null);
+  const other = createFiatPriceCache(options);
+  assert.equal(await other.refresh(), null);
+  assert.equal(calls, 1);
+  assert.equal((await storage.get(FIAT_PRICE_CACHE_KEY))[FIAT_PRICE_CACHE_KEY].retryAfter, 121000);
+  time += 120_000;
+  await other.refresh();
+  assert.equal(calls, 2);
+});
