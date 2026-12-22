@@ -1398,7 +1398,9 @@ function renderHistory() {
       } else {
         const checkWrap = document.createElement('div');
         checkWrap.className = 'history-check-wrap';
-        checkWrap.id = historyCheckId(tx);
+        const checkId = historyCheckId(tx);
+        checkWrap.id = `${checkId}-${direction}`;
+        checkWrap.dataset.historyCheckKey = checkId;
         const detailsButton = document.createElement('button');
         detailsButton.type = 'button';
         detailsButton.className = 'history-details-button';
@@ -1419,7 +1421,7 @@ function renderHistory() {
         });
         item.append(icon, detailsButton);
         checkWrap.append(item);
-        applyHistoryCheckState(checkWrap, historyConfirmationChecks.get(checkWrap.id));
+        applyHistoryCheckState(checkWrap, historyConfirmationChecks.get(checkId));
         group.append(checkWrap);
       }
     }
@@ -1429,6 +1431,11 @@ function renderHistory() {
 
 function historyCheckId(tx) {
   return `history-check-${tx.networkId || activeNetworkId}-${tx.txid}`;
+}
+
+function historyCheckWraps(id) {
+  return [...document.querySelectorAll('[data-history-check-key]')]
+    .filter((wrap) => wrap.dataset.historyCheckKey === id);
 }
 
 function applyHistoryCheckState(wrap, state) {
@@ -1457,8 +1464,7 @@ async function checkTransactionConfirmation(tx) {
   const checking = { phase: 'checking', message: 'Checking confirmation…' };
   historyConfirmationChecks.set(id, checking);
   const updateLive = (state) => {
-    const wrap = document.getElementById(id);
-    if (wrap) applyHistoryCheckState(wrap, state);
+    for (const wrap of historyCheckWraps(id)) applyHistoryCheckState(wrap, state);
   };
   updateLive(checking);
   const networkId = tx.networkId || activeNetworkId;
@@ -1480,7 +1486,9 @@ async function checkTransactionConfirmation(tx) {
         ? { ...entry, confirmed: true, blockHeight: tx.blockHeight, blockTime: tx.blockTime }
         : entry);
       await chrome.storage.local.set({ [HISTORY_KEY]: byNetwork });
-      activity = activity.map((entry) => entry.txid === tx.txid ? tx : entry);
+      activity = activity.map((entry) => entry.txid === tx.txid
+        ? { ...entry, confirmed: true, blockHeight: tx.blockHeight, blockTime: tx.blockTime }
+        : entry);
       historyConfirmationChecks.delete(id);
       renderHistory();
       void refreshBalances({ networkId, networkOnly: true });
@@ -1492,8 +1500,7 @@ async function checkTransactionConfirmation(tx) {
   }
   historyConfirmationChecks.set(id, feedback);
   updateLive(feedback);
-  const wrap = document.getElementById(id);
-  if (wrap) {
+  for (const wrap of historyCheckWraps(id)) {
     wrap.classList.remove('shake');
     void wrap.offsetWidth;
     wrap.classList.add('shake');
@@ -1501,8 +1508,7 @@ async function checkTransactionConfirmation(tx) {
   window.setTimeout(() => {
     if (historyConfirmationChecks.get(id) !== feedback) return;
     historyConfirmationChecks.delete(id);
-    const liveWrap = document.getElementById(id);
-    if (liveWrap) delete liveWrap.dataset.checkState;
+    for (const wrap of historyCheckWraps(id)) delete wrap.dataset.checkState;
   }, 1_200);
 }
 

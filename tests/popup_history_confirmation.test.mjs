@@ -43,7 +43,7 @@ test('confirmed history row refreshes vault balances and persists the confirmed 
     HISTORY_KEY: 'history-key',
     activity: [tx],
     historyConfirmationChecks: new Map(),
-    document: { getElementById: () => null },
+    document: { querySelectorAll: () => [] },
     renderHistory() {},
     refreshBalances: async () => { refreshedBalances = true; },
     setHistorySubtitle: (_row, text) => { subtitle.textContent = text; },
@@ -75,13 +75,16 @@ test('a rebuilt history row retains an in-flight check and receives its result',
       setAttribute(key, value) { this[key] = value; },
     };
     return {
-      dataset: {},
+      dataset: { historyCheckKey: `history-check-${tx.networkId}-${tx.txid}` },
       classList: { add() {}, remove() {} },
       querySelector(selector) { return selector === '.history-item' ? row : icon; },
       row, icon,
     };
   };
   let liveWrap = makeWrap();
+  let otherWrap = makeWrap();
+  const unrelatedWrap = makeWrap();
+  unrelatedWrap.dataset.historyCheckKey = 'another-transaction';
   let resolveStatus;
   let requests = 0;
   const checks = new Map();
@@ -90,7 +93,7 @@ test('a rebuilt history row retains an in-flight check and receives its result',
     activeNetworkId: 'testnet4',
     historyConfirmationChecks: checks,
     apiBases: { testnet4: 'https://explorer.example/api' },
-    document: { getElementById: () => liveWrap },
+    document: { querySelectorAll: () => [liveWrap, otherWrap, unrelatedWrap] },
     fetchJsonWithTimeout: () => {
       requests++;
       return new Promise((resolve) => { resolveStatus = resolve; });
@@ -100,8 +103,12 @@ test('a rebuilt history row retains an in-flight check and receives its result',
   });
   const pending = checkTransactionConfirmation(tx);
   assert.equal(liveWrap.icon.disabled, true);
+  assert.equal(otherWrap.icon.disabled, true);
+  assert.equal(unrelatedWrap.icon.disabled, false);
   liveWrap = makeWrap();
+  otherWrap = makeWrap();
   applyHistoryCheckState(liveWrap, checks.get(historyCheckId(tx)));
+  applyHistoryCheckState(otherWrap, checks.get(historyCheckId(tx)));
   assert.equal(liveWrap.icon.disabled, true);
   assert.equal(liveWrap.row.subtitle, 'Checking confirmation…');
   await checkTransactionConfirmation({ ...tx });
@@ -110,9 +117,13 @@ test('a rebuilt history row retains an in-flight check and receives its result',
   await pending;
   assert.equal(liveWrap.icon.disabled, false);
   assert.equal(liveWrap.row.subtitle, 'Still unconfirmed · checked just now');
+  assert.equal(otherWrap.icon.disabled, false);
+  assert.equal(otherWrap.row.subtitle, 'Still unconfirmed · checked just now');
   const rebuilt = makeWrap();
   applyHistoryCheckState(rebuilt, checks.get(historyCheckId(tx)));
   assert.equal(rebuilt.row.subtitle, 'Still unconfirmed · checked just now');
   timers[0]();
   assert.equal(checks.size, 0);
+  assert.equal(liveWrap.dataset.checkState, undefined);
+  assert.equal(otherWrap.dataset.checkState, undefined);
 });
