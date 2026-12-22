@@ -11,6 +11,28 @@ function storageMock() {
   };
 }
 
+test('returns a live quote when saving it fails without recording a provider retry', async () => {
+  const writes = [];
+  const cache = createFiatPriceCache({
+    locks: null,
+    now: () => 1000,
+    storage: {
+      get: async () => ({}),
+      set: async (value) => {
+        writes.push(value);
+        throw new Error('Storage unavailable');
+      },
+    },
+    fetchPrice: async () => ({ ok: true, json: async () => ({ bitcoin: { usd: 100, eur: 90 } }) }),
+  });
+  const quote = await cache.refresh();
+  assert.equal(quote.prices.USD, 100);
+  assert.equal(quote.prices.EUR, 90);
+  assert.equal(quote.fetchedAt, 1000);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][FIAT_PRICE_CACHE_KEY].retryAfter, undefined);
+});
+
 test('all supported currencies share one request and a 60 second cache', async () => {
   let time = 1000;
   let calls = 0;

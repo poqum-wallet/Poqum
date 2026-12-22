@@ -42,7 +42,11 @@ export function createFiatPriceCache({ storage, fetchPrice = (...args) => fetch(
         }
         if (!prices.USD) throw new Error('Invalid Bitcoin price response');
         const next = { prices, fetchedAt: now() };
-        await storage.set({ [FIAT_PRICE_CACHE_KEY]: next });
+        try {
+          await storage.set({ [FIAT_PRICE_CACHE_KEY]: next });
+        } catch {
+          // A cache write failure should not discard a valid live quote.
+        }
         return next;
       } catch (error) {
         const failures = Math.min(6, (Number(cache?.failures) || 0) + 1);

@@ -126,6 +126,7 @@ let currentLocks = [];
 let currentSpend = null;
 let defaultLevel = 72;
 let activity = [];
+const historyConfirmationChecks = new Map();
 let networkSnapshots = {};
 let storageWriteQueue = Promise.resolve();
 let balanceHidden = false;
@@ -177,6 +178,10 @@ function showView(view) {
   byId('security-view').hidden = true;
   for (const id of ['home-view', 'receive-view', 'send-view']) byId(id).hidden = id !== `${view}-view`;
   byId(`${view}-view`).scrollTop = 0;
+  if (view === 'home' && activeNetworkId === 'mainnet'
+    && !freshFiatPrice(fiatPrices.get('USD'), BTC_PRICE_CACHE_TTL_MS)) {
+    void refreshBitcoinPrice();
+  }
 }
 
 let activeUnlockReveal = null;
@@ -1122,8 +1127,11 @@ async function loadCachedBitcoinPrice() {
 }
 
 async function refreshBitcoinPrice() {
-  if (bitcoinPriceRequest) return bitcoinPriceRequest;
   fiatLoadingCode = selectedCurrency;
+  if (bitcoinPriceRequest) {
+    renderBalance();
+    return bitcoinPriceRequest;
+  }
   bitcoinPriceRequest = fiatPriceCache.refresh().catch(() => null);
   renderBalance();
   try {
@@ -1384,6 +1392,7 @@ function renderHistory() {
       } else {
         const checkWrap = document.createElement('div');
         checkWrap.className = 'history-check-wrap';
+        checkWrap.id = historyCheckId(tx);
         const detailsButton = document.createElement('button');
         detailsButton.type = 'button';
         detailsButton.className = 'history-details-button';
@@ -1396,7 +1405,7 @@ function renderHistory() {
         item.addEventListener('click', () => { void showTransactionDetails(tx); });
         icon.addEventListener('click', (event) => {
           event.stopPropagation();
-          void checkTransactionConfirmation(tx, item, checkWrap, icon);
+          void checkTransactionConfirmation(tx);
         });
         detailsButton.addEventListener('click', (event) => {
           event.stopPropagation();
@@ -1404,6 +1413,7 @@ function renderHistory() {
         });
         item.append(icon, detailsButton);
         checkWrap.append(item);
+        applyHistoryCheckState(checkWrap, historyConfirmationChecks.get(checkWrap.id));
         group.append(checkWrap);
       }
     }
@@ -1411,18 +1421,42 @@ function renderHistory() {
   }
 }
 
-async function checkTransactionConfirmation(tx, row, wrap, checkButton = row) {
-  if (wrap.dataset.checkState === 'checking' || tx.confirmed) return;
-  wrap.dataset.checkState = 'checking';
-  checkButton.disabled = true;
-  row.setAttribute('aria-busy', 'true');
-  const icon = checkButton;
-  const pendingIcon = icon?.innerHTML || '';
-  if (icon) icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5"/></svg>';
-  const subtitle = row.querySelector('.history-content span');
-  const previousSubtitle = subtitle?.textContent || '';
-  if (subtitle) setHistorySubtitle(row, 'Checking confirmation…');
+function historyCheckId(tx) {
+  return `history-check-${tx.networkId || activeNetworkId}-${tx.txid}`;
+}
+
+function applyHistoryCheckState(wrap, state) {
+  if (!state) return;
+  const row = wrap.querySelector('.history-item');
+  const icon = wrap.querySelector('.history-check-button');
+  if (!row || !icon) return;
+  wrap.dataset.checkState = state.phase;
+  icon.disabled = state.phase === 'checking';
+  if (state.phase === 'checking') {
+    row.setAttribute('aria-busy', 'true');
+    icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5"/></svg>';
+  } else {
+    row.removeAttribute('aria-busy');
+    icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+    icon.setAttribute('aria-label', state.phase === 'waiting'
+      ? 'Still unconfirmed. Activate the clock icon to check again.'
+      : 'Could not check confirmation. Activate the clock icon to try again.');
+  }
+  setHistorySubtitle(row, state.message);
+}
+
+async function checkTransactionConfirmation(tx) {
+  const id = historyCheckId(tx);
+  if (historyConfirmationChecks.get(id)?.phase === 'checking' || tx.confirmed) return;
+  const checking = { phase: 'checking', message: 'Checking confirmation…' };
+  historyConfirmationChecks.set(id, checking);
+  const updateLive = (state) => {
+    const wrap = document.getElementById(id);
+    if (wrap) applyHistoryCheckState(wrap, state);
+  };
+  updateLive(checking);
   const networkId = tx.networkId || activeNetworkId;
+  let feedback;
   try {
     const status = await fetchJsonWithTimeout(
       `${apiBases[networkId]}/tx/${encodeURIComponent(tx.txid)}/status`,
@@ -1433,7 +1467,6 @@ async function checkTransactionConfirmation(tx, row, wrap, checkButton = row) {
       tx.confirmed = true;
       tx.blockHeight = Number(status.block_height);
       tx.blockTime = Number(status.block_time || tx.blockTime || 0);
-      wrap.dataset.checkState = 'confirmed';
       const saved = await chrome.storage.local.get(HISTORY_KEY);
       const byNetwork = saved[HISTORY_KEY] && typeof saved[HISTORY_KEY] === 'object' ? saved[HISTORY_KEY] : {};
       const entries = Array.isArray(byNetwork[networkId]) ? byNetwork[networkId] : [];
@@ -1442,40 +1475,29 @@ async function checkTransactionConfirmation(tx, row, wrap, checkButton = row) {
         : entry);
       await chrome.storage.local.set({ [HISTORY_KEY]: byNetwork });
       activity = activity.map((entry) => entry.txid === tx.txid ? tx : entry);
-      // The row status endpoint can confirm before the cached per-vault
-      // balance snapshot updates. Refresh balances too, or the balance card
-      // and synthetic aggregate pending row keep showing already-confirmed sats.
+      historyConfirmationChecks.delete(id);
+      renderHistory();
       void refreshBalances({ networkId, networkOnly: true });
-    } else {
-      wrap.dataset.checkState = 'waiting';
-      wrap.classList.remove('shake');
-      void wrap.offsetWidth;
-      wrap.classList.add('shake');
-      if (icon) icon.innerHTML = pendingIcon;
-      if (subtitle) setHistorySubtitle(row, 'Still unconfirmed · checked just now');
-      checkButton.setAttribute('aria-label', 'Still unconfirmed. Activate the clock icon to check again.');
-      window.setTimeout(() => { if (!tx.confirmed) delete wrap.dataset.checkState; }, 1_200);
+      return;
     }
+    feedback = { phase: 'waiting', message: 'Still unconfirmed · checked just now' };
   } catch {
-    wrap.dataset.checkState = 'waiting';
+    feedback = { phase: 'error', message: 'Could not check · select clock to retry' };
+  }
+  historyConfirmationChecks.set(id, feedback);
+  updateLive(feedback);
+  const wrap = document.getElementById(id);
+  if (wrap) {
     wrap.classList.remove('shake');
     void wrap.offsetWidth;
     wrap.classList.add('shake');
-    if (icon) icon.innerHTML = pendingIcon;
-    if (subtitle) setHistorySubtitle(row, 'Could not check · select clock to retry');
-    checkButton.setAttribute('aria-label', 'Could not check confirmation. Activate the clock icon to try again.');
-    window.setTimeout(() => { if (!tx.confirmed) delete wrap.dataset.checkState; }, 1_200);
-  } finally {
-    checkButton.disabled = false;
-    row.removeAttribute('aria-busy');
-    if (tx.confirmed) {
-      row.classList.remove('pending', 'pending-interactive');
-      row.classList.add('confirmed');
-      if (icon) icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
-    }
-    if (subtitle && tx.confirmed) setHistorySubtitle(row, transactionTimeLabel(tx) + ' · Confirmed');
-    else if (subtitle && !['waiting'].includes(wrap.dataset.checkState)) setHistorySubtitle(row, previousSubtitle);
   }
+  window.setTimeout(() => {
+    if (historyConfirmationChecks.get(id) !== feedback) return;
+    historyConfirmationChecks.delete(id);
+    const liveWrap = document.getElementById(id);
+    if (liveWrap) delete liveWrap.dataset.checkState;
+  }, 1_200);
 }
 
 function setHistorySubtitle(row, text) {

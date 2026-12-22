@@ -4,11 +4,11 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const popupSource = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
-const start = popupSource.indexOf('async function checkTransactionConfirmation(');
+const start = popupSource.indexOf('function historyCheckId(');
 const end = popupSource.indexOf('\nfunction setHistorySubtitle(', start);
 assert.notEqual(start, -1, 'confirmation handler should exist');
 assert.notEqual(end, -1, 'confirmation handler should have a clear end');
-const confirmationSource = `${popupSource.slice(start, end)}\ncheckTransactionConfirmation;`;
+const confirmationSource = `${popupSource.slice(start, end)}\n({ checkTransactionConfirmation, applyHistoryCheckState, historyCheckId });`;
 
 test('confirmed history row refreshes vault balances and persists the confirmed status', async () => {
   const tx = { txid: 'a'.repeat(64), networkId: 'testnet4', confirmed: false };
@@ -32,7 +32,7 @@ test('confirmed history row refreshes vault balances and persists the confirmed 
   const storedHistory = { testnet4: [{ ...tx, direction: 'received' }] };
   let savedHistory;
   let refreshedBalances = false;
-  const handler = vm.runInNewContext(confirmationSource, {
+  const { checkTransactionConfirmation: handler } = vm.runInNewContext(confirmationSource, {
     activeNetworkId: 'testnet4',
     apiBases: { testnet4: 'https://explorer.example/api' },
     fetchJsonWithTimeout: async () => ({ confirmed: true, block_height: 123, block_time: 456 }),
@@ -42,6 +42,9 @@ test('confirmed history row refreshes vault balances and persists the confirmed 
     } } },
     HISTORY_KEY: 'history-key',
     activity: [tx],
+    historyConfirmationChecks: new Map(),
+    document: { getElementById: () => null },
+    renderHistory() {},
     refreshBalances: async () => { refreshedBalances = true; },
     setHistorySubtitle: (_row, text) => { subtitle.textContent = text; },
     transactionTimeLabel: () => 'Today',
@@ -55,4 +58,61 @@ test('confirmed history row refreshes vault balances and persists the confirmed 
   assert.equal(savedHistory.testnet4[0].confirmed, true);
   assert.equal(refreshedBalances, true);
   assert.equal(checkButton.disabled, false);
+});
+
+test('a rebuilt history row retains an in-flight check and receives its result', async () => {
+  const tx = { txid: 'b'.repeat(64), networkId: 'testnet4', confirmed: false };
+  const makeWrap = () => {
+    const row = {
+      attributes: {},
+      setAttribute(key, value) { this.attributes[key] = value; },
+      removeAttribute(key) { delete this.attributes[key]; },
+      classList: { add() {}, remove() {} },
+    };
+    const icon = {
+      disabled: false,
+      innerHTML: '',
+      setAttribute(key, value) { this[key] = value; },
+    };
+    return {
+      dataset: {},
+      classList: { add() {}, remove() {} },
+      querySelector(selector) { return selector === '.history-item' ? row : icon; },
+      row, icon,
+    };
+  };
+  let liveWrap = makeWrap();
+  let resolveStatus;
+  let requests = 0;
+  const checks = new Map();
+  const timers = [];
+  const { checkTransactionConfirmation, applyHistoryCheckState, historyCheckId } = vm.runInNewContext(confirmationSource, {
+    activeNetworkId: 'testnet4',
+    historyConfirmationChecks: checks,
+    apiBases: { testnet4: 'https://explorer.example/api' },
+    document: { getElementById: () => liveWrap },
+    fetchJsonWithTimeout: () => {
+      requests++;
+      return new Promise((resolve) => { resolveStatus = resolve; });
+    },
+    setHistorySubtitle: (row, message) => { row.subtitle = message; },
+    window: { setTimeout: (callback) => timers.push(callback) },
+  });
+  const pending = checkTransactionConfirmation(tx);
+  assert.equal(liveWrap.icon.disabled, true);
+  liveWrap = makeWrap();
+  applyHistoryCheckState(liveWrap, checks.get(historyCheckId(tx)));
+  assert.equal(liveWrap.icon.disabled, true);
+  assert.equal(liveWrap.row.subtitle, 'Checking confirmation…');
+  await checkTransactionConfirmation({ ...tx });
+  assert.equal(requests, 1);
+  resolveStatus({ confirmed: false });
+  await pending;
+  assert.equal(liveWrap.icon.disabled, false);
+  assert.equal(liveWrap.row.subtitle, 'Still unconfirmed · checked just now');
+  const rebuilt = makeWrap();
+  applyHistoryCheckState(rebuilt, checks.get(historyCheckId(tx)));
+  assert.equal(rebuilt.row.subtitle, 'Still unconfirmed · checked just now');
+  timers[0]();
+  assert.equal(checks.size, 0);
 });
