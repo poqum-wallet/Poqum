@@ -1115,11 +1115,22 @@ function applyFiatQuotes(cache) {
   if (remaining > 0) fiatExpiryTimer = setTimeout(refreshVisibleFiatQuotes, remaining);
   renderHistory();
   renderBalance();
+  renderDappReviewFiatQuote();
   if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
 }
 
+function renderDappReviewFiatQuote() {
+  if (!dappPaymentRequestId || sendStage !== 'review' || byId('send-view').hidden || !currentSpend) return;
+  const amountUsd = byId('send-summary').querySelector('.review-amount-usd');
+  if (!amountUsd) return;
+  const fiat = usdForSats(currentSpend.recipientSats, currentSpend.lock.networkId);
+  amountUsd.textContent = fiat;
+  amountUsd.hidden = !fiat;
+}
+
 function refreshVisibleFiatQuotes() {
-  if (!byId('home-view').hidden && activeNetworkId === 'mainnet') void refreshBitcoinPrice();
+  const reviewVisible = dappPaymentRequestId && sendStage === 'review' && !byId('send-view').hidden;
+  if (activeNetworkId === 'mainnet' && (!byId('home-view').hidden || reviewVisible)) void refreshBitcoinPrice();
 }
 
 async function loadCachedBitcoinPrice() {
@@ -2084,6 +2095,10 @@ function setStage(stage) {
   byId('cancel-qr-scan').hidden = !isRecipientStage || recipientMode === 'entry';
   byId('preview-spend').hidden = stage !== 'amount';
   byId('send-summary').hidden = stage !== 'review';
+  if (stage === 'review' && dappPaymentRequestId) {
+    renderDappReviewFiatQuote();
+    if (!freshFiatPrice(fiatPrices.get('USD'), BTC_PRICE_CACHE_TTL_MS)) refreshVisibleFiatQuotes();
+  }
   byId('sign-spend').hidden = stage !== 'review';
   byId('retry-submit').hidden = stage !== 'submitting' || !currentSpend?.submissionFailed;
   byId('start-new-send').hidden = stage !== 'submitting' || !sendRecoveryAvailable || !currentSpend?.submissionFailed;
@@ -3137,7 +3152,8 @@ async function previewCurrentSpend() {
       const amountUsd = document.createElement('small');
       amountUsd.className = 'review-amount-usd';
       amountUsd.textContent = usdForSats(built.sendSats, signingLock.networkId);
-      if (amountUsd.textContent) amountCard.append(amountUsd);
+      amountUsd.hidden = !amountUsd.textContent;
+      amountCard.append(amountUsd);
     }
     summary.append(amountCard);
     const recipient = document.createElement('div');

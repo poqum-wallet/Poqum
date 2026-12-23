@@ -17,10 +17,11 @@ test('Home keeps the last amount through a failed refresh and replaces it on suc
   const timers = [];
   const context = {
     selectedCurrency: 'EUR', activeNetworkId: 'mainnet', btcUsdPrice: 0, activeTransactionDetails: null,
+    dappPaymentRequestId: null,
     fiatPrices: new Map(), fiatExpiryTimer: null, bitcoinPriceRequest: null,
     BTC_PRICE_CACHE_TTL_MS: FIAT_PRICE_TTL_MS, formatFiatSats,
     fiatPriceCache: { refresh: async () => response, retryDelay: () => 30_000 },
-    renderBalance() {}, renderHistory() {}, clearTimeout() {},
+    renderBalance() {}, renderHistory() {}, renderDappReviewFiatQuote() {}, clearTimeout() {},
     setTimeout: (_callback, delay) => { timers.push(delay); return timers.length; },
   };
   const api = vm.runInNewContext(source.slice(homeStart, homeEnd) + '\n' + source.slice(start, end)
