@@ -44,6 +44,43 @@ export function selectHistoryObservation(previous, next) {
   return { ...selected, confirmationConflict: Boolean(previous.confirmationConflict || next.confirmationConflict || conflict) };
 }
 
+export function inferSelfTransferAmount(transaction, previousSent, ownedAddresses, ownedLocksByAddress) {
+  const savedAmount = Number(previousSent?.amountSats);
+  if (Number.isSafeInteger(savedAmount) && savedAmount > 0 && savedAmount < transaction.walletInputSats
+    && ownedAddresses.has(previousSent?.destination)) return savedAmount;
+
+  const txTime = Number(transaction.blockTime || 0) * 1_000 || Number(previousSent?.firstSeen || 0);
+  const changeOutputs = (transaction.vout || []).filter((output) => {
+    const lock = ownedLocksByAddress.get(output.scriptpubkey_address);
+    if (!lock || !/^Change vault\b/i.test(String(lock.label || ''))) return false;
+    const createdAt = Date.parse(lock.createdAt || '');
+    return txTime > 0 && Number.isFinite(createdAt) && Math.abs(createdAt - txTime) <= 30 * 60 * 1_000;
+  });
+  if (changeOutputs.length !== 1) return 0;
+  const amount = transaction.walletOutputSats - Number(changeOutputs[0].value || 0);
+  return Number.isSafeInteger(amount) && amount > 0 && amount < transaction.walletInputSats ? amount : 0;
+}
+
+export async function recheckHistoryConfirmations(history, {
+  networkId, confirmations, shouldCheck, fetchStatus, nextObservation, limit = 20,
+}) {
+  const txids = [...new Set(history.filter(shouldCheck).map((tx) => tx.txid))].slice(0, limit);
+  return Promise.allSettled(txids.map(async (txid) => {
+    const observedAt = nextObservation();
+    const status = await fetchStatus(txid);
+    if (status?.confirmed === true && Number(status.block_height) > 0) {
+      updateUnsavedConfirmation(networkId, {
+        txid, confirmed: true, blockHeight: status.block_height, blockTime: status.block_time,
+      }, confirmations, observedAt, { create: true });
+    } else if (status?.confirmed === false) {
+      recordPendingConfirmation(networkId, txid, confirmations, observedAt, { create: true });
+    }
+    for (const tx of history) {
+      if (tx.txid === txid) Object.assign(tx, applyUnsavedConfirmations([tx], networkId, confirmations)[0]);
+    }
+  }));
+}
+
 export function mergeHistoryPreservingConfirmation(freshHistory, previousHistory) {
   const previousByKey = new Map(previousHistory.map((transaction) => [historyKey(transaction), transaction]));
   return new Map(freshHistory.map((transaction) => {

@@ -1,5 +1,5 @@
 import { isValidSegwitAddress } from './src/bitcoin-address.js';
-import { applyUnsavedConfirmations, confirmationKey, mergeHistoryPreservingConfirmation, reconcileConfirmationStatus, recordPendingConfirmation, selectHistoryObservation, updateUnsavedConfirmation } from './src/history-merge.js';
+import { applyUnsavedConfirmations, confirmationKey, inferSelfTransferAmount, mergeHistoryPreservingConfirmation, recordPendingConfirmation, recheckHistoryConfirmations, selectHistoryObservation, updateUnsavedConfirmation } from './src/history-merge.js';
 import { isSupportedDappUrl } from './src/dapp-origin.js';
 import { maximumRecipientSats } from './src/send-amount.js';
 import { isReusableReceiveVault, supportsMultiVaultSpend } from './src/pqsb-spend-compatibility.js';
@@ -1493,12 +1493,12 @@ async function checkTransactionConfirmation(tx) {
   const networkId = tx.networkId || activeNetworkId;
   let feedback;
   try {
+    const observedAt = ++confirmationObservationSequence;
     const status = await fetchJsonWithTimeout(
       `${apiBases[networkId]}/tx/${encodeURIComponent(tx.txid)}/status`,
       8_000,
       'transaction confirmation check',
     );
-    const observedAt = ++confirmationObservationSequence;
     if (status?.confirmed === true && Number(status.block_height) > 0) {
       tx.confirmed = true;
       tx.blockHeight = Number(status.block_height);
@@ -1562,12 +1562,12 @@ async function showTransactionDetails(tx) {
   }
   const networkId = tx.networkId || activeNetworkId;
   try {
+    const observedAt = ++confirmationObservationSequence;
     const details = await fetchJsonWithTimeout(
       `${apiBases[networkId]}/tx/${encodeURIComponent(tx.txid)}`,
       8_000,
       'transaction details',
     );
-    const observedAt = ++confirmationObservationSequence;
     if (activeTransactionDetails !== tx) return;
     if (Number.isSafeInteger(Number(details?.fee))) tx.feeSats = Number(details.fee);
     if (details?.status) {
@@ -1577,8 +1577,12 @@ async function showTransactionDetails(tx) {
           blockTime: details.status.block_time,
         }, unsavedConfirmations, observedAt, { create: true });
       } else if (details.status.confirmed === false) {
-        recordPendingConfirmation(networkId, tx.txid, unsavedConfirmations, observedAt, { create: true });
+        recordPendingConfirmation(networkId, tx.txid, unsavedConfirmations, observedAt);
       }
+      const current = activeNetworkId === networkId && activity.find((entry) => entry.txid === tx.txid);
+      if (current) Object.assign(tx, {
+        confirmed: current.confirmed, blockHeight: current.blockHeight, blockTime: current.blockTime,
+      });
       Object.assign(tx, applyUnsavedConfirmations([tx], networkId, unsavedConfirmations)[0]);
     }
     let tip = null;
@@ -1770,10 +1774,10 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       if (lock.networkId === historyNetworkId) {
         const addressPath = `${base}/address/${encodeURIComponent(lock.address)}`;
         const loadTransactions = async (path) => {
+          const observedAt = ++confirmationObservationSequence;
           const response = await fetch(`${addressPath}/${path}`, { cache: 'no-store', signal: refreshController.signal });
           if (!response.ok) throw new Error(`${providerName} returned HTTP ${response.status}.`);
           const transactions = await response.json();
-          const observedAt = ++confirmationObservationSequence;
           return Array.isArray(transactions)
             ? transactions.map((tx) => ({ ...tx, confirmationObservedAt: observedAt }))
             : [];
@@ -1839,6 +1843,7 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
             walletInputSats,
             walletOutputSats,
             externalOutputSats,
+            vout: tx.vout,
             feeSats: Number.isSafeInteger(Number(tx.fee)) ? Number(tx.fee) : null,
             confirmed: isConfirmedStatus(tx.status),
             blockTime: Number(tx.status?.block_time || 0),
@@ -1863,34 +1868,7 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
           firstSeen: previousByTxid.get(tx.txid)?.firstSeen || (tx.confirmed ? 0 : Date.now()),
         };
         if (tx.walletInputSats > 0 && tx.walletOutputSats > 0 && tx.externalOutputSats === 0) {
-          const savedAmount = Number(previousSent?.amountSats);
-          const savedDestination = previousSent?.destination;
-          let transferSats = Number.isSafeInteger(savedAmount)
-            && savedAmount > 0
-            && savedAmount < tx.walletInputSats
-            && ownedAddresses.has(savedDestination)
-            ? savedAmount
-            : 0;
-
-          // Older history entries did not retain the intended self-recipient.
-          // A newly created change vault is labeled explicitly, so it can be
-          // excluded when its creation time is close to this transaction.
-          if (!transferSats) {
-            const txTime = Number(tx.blockTime || 0) * 1_000 || Number(previousSent?.firstSeen || 0);
-            const changeOutputs = (tx.vout || []).filter((output) => {
-              const lock = ownedLocksByAddress.get(output.scriptpubkey_address);
-              if (!lock || !/^Change vault\b/i.test(String(lock.label || ''))) return false;
-              const createdAt = Date.parse(lock.createdAt || '');
-              return txTime > 0 && Number.isFinite(createdAt) && Math.abs(createdAt - txTime) <= 30 * 60 * 1_000;
-            });
-            if (changeOutputs.length === 1) {
-              const changeSats = Number(changeOutputs[0].value || 0);
-              const inferredAmount = tx.walletOutputSats - changeSats;
-              if (Number.isSafeInteger(inferredAmount) && inferredAmount > 0 && inferredAmount < tx.walletInputSats) {
-                transferSats = inferredAmount;
-              }
-            }
-          }
+          const transferSats = inferSelfTransferAmount(tx, previousSent, ownedAddresses, ownedLocksByAddress);
 
           // If this wallet cannot identify the intended self-recipient, avoid
           // displaying input totals as the amount the user chose to send.
@@ -1923,21 +1901,16 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
           confirmationNeedsRecheck: false,
         });
       }
-      const needsStatusCheck = [...mergedHistory.values()].filter((tx) => tx.confirmationNeedsRecheck
-        || (!tx.confirmed && !byTxid.has(tx.txid))).slice(0, 20);
-      await Promise.allSettled(needsStatusCheck.map(async (tx) => {
-        const status = await fetchJsonWithTimeout(`${apiBases[historyNetworkId]}/tx/${encodeURIComponent(tx.txid)}/status`, 7_000, 'cached transaction status', 'Mempool.space', refreshController.signal);
-        const observedAt = ++confirmationObservationSequence;
-        Object.assign(tx, reconcileConfirmationStatus(tx, status));
-        if (status?.confirmed === true && Number(status.block_height) > 0) {
-          updateUnsavedConfirmation(historyNetworkId, {
-            txid: tx.txid, confirmed: true, blockHeight: status.block_height, blockTime: status.block_time,
-          }, unsavedConfirmations, observedAt);
-        }
-        if (status?.confirmed === false && !tx.confirmed) {
-          recordPendingConfirmation(historyNetworkId, tx.txid, unsavedConfirmations, observedAt);
-        }
-      }));
+      await recheckHistoryConfirmations([...mergedHistory.values()], {
+        networkId: historyNetworkId,
+        confirmations: unsavedConfirmations,
+        shouldCheck: (tx) => tx.confirmationNeedsRecheck || (!tx.confirmed && !byTxid.has(tx.txid)),
+        nextObservation: () => ++confirmationObservationSequence,
+        fetchStatus: (txid) => fetchJsonWithTimeout(
+          `${apiBases[historyNetworkId]}/tx/${encodeURIComponent(txid)}/status`,
+          7_000, 'cached transaction status', 'Mempool.space', refreshController.signal,
+        ),
+      });
       if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
       for (const tx of mergedHistory.values()) delete tx.confirmationNeedsRecheck;
       activity = applyUnsavedConfirmations([...mergedHistory.values()], historyNetworkId, unsavedConfirmations)

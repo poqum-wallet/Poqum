@@ -100,3 +100,34 @@ test('details retain the newest confirmation when a later read fails to save', a
   assert.equal(rendered.at(-1).blockTime, 789);
   assert.equal(context.activity[0].blockHeight, 899);
 });
+
+test('a delayed pending details response does not reverse a newer confirmation', async () => {
+  const start = source.indexOf('async function showTransactionDetails(');
+  const end = source.indexOf('\nfunction closeTransactionDetails(', start);
+  const tx = { txid: 'tx-race', networkId: 'mainnet', confirmed: false, blockHeight: 0 };
+  const confirmations = new Map();
+  let release;
+  const context = {
+    activeNetworkId: 'mainnet', activeTransactionDetails: null, confirmationObservationSequence: 0,
+    unsavedConfirmations: confirmations, applyUnsavedConfirmations, updateUnsavedConfirmation,
+    recordPendingConfirmation, isConfirmedStatus: (status) => status.confirmed === true,
+    activity: [tx], apiBases: { mainnet: 'https://example.test' }, HISTORY_KEY: 'history',
+    byId: () => ({ open: true, classList: { add() {} }, setAttribute() {} }),
+    renderTransactionDetails() {}, renderHistory() {},
+    fetchJsonWithTimeout: async (url) => {
+      if (url.endsWith('/blocks/tip/height')) return 910;
+      return new Promise((resolve) => { release = resolve; });
+    },
+    chrome: { storage: { local: { get: async () => ({ history: {} }), set: async () => {} } } },
+  };
+  const show = vm.runInNewContext(source.slice(start, end) + '\nshowTransactionDetails;', context);
+  const showing = show(tx);
+  updateUnsavedConfirmation('mainnet', {
+    txid: tx.txid, confirmed: true, blockHeight: 901, blockTime: 456,
+  }, confirmations, ++context.confirmationObservationSequence, { create: true });
+  release({ status: { confirmed: false } });
+  await showing;
+  assert.equal(tx.confirmed, true);
+  assert.equal(tx.blockHeight, 901);
+  assert.equal(confirmations.get(confirmationKey('mainnet', tx.txid)).observedAt, 2);
+});

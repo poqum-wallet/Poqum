@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyUnsavedConfirmations, confirmationKey, mergeHistoryPreservingConfirmation, recordPendingConfirmation, reconcileConfirmationStatus, selectHistoryObservation, updateUnsavedConfirmation } from '../src/history-merge.js';
+import { applyUnsavedConfirmations, confirmationKey, inferSelfTransferAmount, mergeHistoryPreservingConfirmation, recordPendingConfirmation, recheckHistoryConfirmations, reconcileConfirmationStatus, selectHistoryObservation, updateUnsavedConfirmation } from '../src/history-merge.js';
 
 test('refresh keeps a confirmation already established by a transaction status check', () => {
   const fresh = [{
@@ -129,4 +129,64 @@ test('duplicate address observations retain confirmation and flag disagreements 
   assert.equal(result.blockHeight, 899);
   assert.equal(result.confirmationConflict, true);
   assert.equal(selectHistoryObservation(confirmed, pending).confirmed, true);
+});
+
+test('self-transfer inference uses the transaction outputs to exclude the change vault', () => {
+  const transaction = {
+    walletInputSats: 10_000, walletOutputSats: 9_000, blockTime: 1_700_000_000,
+    vout: [
+      { scriptpubkey_address: 'recipient', value: 3_000 },
+      { scriptpubkey_address: 'change', value: 6_000 },
+    ],
+  };
+  const addresses = new Set(['recipient', 'change']);
+  const locks = new Map([
+    ['change', { label: 'Change vault 1', createdAt: new Date(1_700_000_000_000).toISOString() }],
+  ]);
+  assert.equal(inferSelfTransferAmount(transaction, undefined, addresses, locks), 3_000);
+  assert.equal(inferSelfTransferAmount({ ...transaction, vout: [] }, undefined, addresses, locks), 0);
+  assert.equal(inferSelfTransferAmount(transaction, { amountSats: 2_500, destination: 'recipient' }, addresses, locks), 2_500);
+});
+
+test('self-transfer rows share one status request and the newest observation wins', async () => {
+  const history = [
+    { txid: 'self', direction: 'sent', confirmed: true, blockHeight: 900 },
+    { txid: 'self', direction: 'received', confirmed: false, blockHeight: 0 },
+  ];
+  const confirmations = new Map();
+  let release;
+  let calls = 0;
+  let sequence = 0;
+  const checking = recheckHistoryConfirmations(history, {
+    networkId: 'mainnet', confirmations, shouldCheck: () => true,
+    nextObservation: () => ++sequence,
+    fetchStatus: () => {
+      calls++;
+      return new Promise((resolve) => { release = resolve; });
+    },
+  });
+  updateUnsavedConfirmation('mainnet', {
+    txid: 'self', confirmed: true, blockHeight: 901, blockTime: 456,
+  }, confirmations, ++sequence, { create: true });
+  release({ confirmed: false });
+  await checking;
+  assert.equal(calls, 1);
+  for (const row of history) {
+    assert.equal(row.confirmed, true);
+    assert.equal(row.blockHeight, 901);
+    assert.equal(row.blockTime, 456);
+  }
+});
+
+test('a pending status recheck updates every row for a self-transfer', async () => {
+  const history = ['sent', 'received'].map((direction) => ({
+    txid: 'self', direction, confirmed: true, blockHeight: 900, blockTime: 123,
+  }));
+  await recheckHistoryConfirmations(history, {
+    networkId: 'mainnet', confirmations: new Map(), shouldCheck: () => true,
+    nextObservation: () => 1, fetchStatus: async () => ({ confirmed: false }),
+  });
+  assert.deepEqual(history.map(({ confirmed, blockHeight }) => [confirmed, blockHeight]), [
+    [false, 0], [false, 0],
+  ]);
 });
