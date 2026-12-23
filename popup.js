@@ -1,5 +1,5 @@
 import { isValidSegwitAddress } from './src/bitcoin-address.js';
-import { applyUnsavedConfirmations, confirmationKey, mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from './src/history-merge.js';
+import { applyUnsavedConfirmations, confirmationKey, mergeHistoryPreservingConfirmation, reconcileConfirmationStatus, updateUnsavedConfirmation } from './src/history-merge.js';
 import { isSupportedDappUrl } from './src/dapp-origin.js';
 import { maximumRecipientSats } from './src/send-amount.js';
 import { isReusableReceiveVault, supportsMultiVaultSpend } from './src/pqsb-spend-compatibility.js';
@@ -1881,6 +1881,7 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
         }
         return [];
       }).filter((tx) => Number.isSafeInteger(tx.amountSats) && tx.amountSats > 0);
+      for (const tx of freshActivity) updateUnsavedConfirmation(historyNetworkId, tx, unsavedConfirmations);
       const historyKey = (tx) => `${tx.txid}:${historyDirection(tx)}`;
       const mergedHistory = mergeHistoryPreservingConfirmation(freshActivity, previousHistory);
       for (const tx of Array.isArray(previousHistory) ? previousHistory : []) {
@@ -1895,6 +1896,11 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       await Promise.allSettled(needsStatusCheck.map(async (tx) => {
         const status = await fetchJsonWithTimeout(`${apiBases[historyNetworkId]}/tx/${encodeURIComponent(tx.txid)}/status`, 7_000, 'cached transaction status', 'Mempool.space', refreshController.signal);
         Object.assign(tx, reconcileConfirmationStatus(tx, status));
+        if (status?.confirmed === true && Number(status.block_height) > 0) {
+          updateUnsavedConfirmation(historyNetworkId, {
+            txid: tx.txid, confirmed: true, blockHeight: status.block_height, blockTime: status.block_time,
+          }, unsavedConfirmations);
+        }
         if (status?.confirmed === false && !tx.confirmed) {
           unsavedConfirmations.delete(confirmationKey(historyNetworkId, tx.txid));
         }
@@ -4044,6 +4050,7 @@ async function showDiagnosticsFirstOpenNotice() {
 
   await new Promise((resolve) => window.setTimeout(resolve, 650));
   if (byId('home-view').hidden) return;
+  if (!byId('currency-sheet').hidden) closeCurrencySheet(false);
   diagnosticsFirstOpenDismissal = new Promise((resolve) => { resolveDiagnosticsFirstOpenDismissal = resolve; });
   diagnosticsFirstOpenShowing = true;
   byId('diagnostics-first-open').hidden = false;

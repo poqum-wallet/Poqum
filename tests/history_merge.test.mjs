@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyUnsavedConfirmations, confirmationKey, mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from '../src/history-merge.js';
+import { applyUnsavedConfirmations, confirmationKey, mergeHistoryPreservingConfirmation, reconcileConfirmationStatus, updateUnsavedConfirmation } from '../src/history-merge.js';
 
 test('refresh keeps a confirmation already established by a transaction status check', () => {
   const fresh = [{
@@ -70,4 +70,21 @@ test('reloading stale history preserves unsaved confirmations for both direction
   assert.equal(reloaded[0].blockHeight, 900);
   assert.deepEqual(applyUnsavedConfirmations(saved, 'testnet4', confirmations), saved);
   assert.equal(saved[0].confirmed, false);
+});
+
+test('fresh confirmed metadata updates the marker before it overlays stale history', () => {
+  const confirmations = new Map([
+    [confirmationKey('mainnet', 'tx-1'), { blockHeight: 900, blockTime: 123 }],
+  ]);
+  updateUnsavedConfirmation('mainnet', {
+    txid: 'tx-1', confirmed: true, blockHeight: 901, blockTime: 456,
+  }, confirmations);
+  const [reloaded] = applyUnsavedConfirmations([{ txid: 'tx-1', confirmed: false }], 'mainnet', confirmations);
+  assert.equal(reloaded.confirmed, true);
+  assert.equal(reloaded.blockHeight, 901);
+  assert.equal(reloaded.blockTime, 456);
+  updateUnsavedConfirmation('mainnet', {
+    txid: 'tx-1', confirmed: false, blockHeight: 0,
+  }, confirmations);
+  assert.equal(confirmations.get(confirmationKey('mainnet', 'tx-1')).blockHeight, 901);
 });

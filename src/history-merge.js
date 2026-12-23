@@ -7,6 +7,15 @@ export function confirmationKey(networkId, txid) {
   return `${networkId}:${txid}`;
 }
 
+export function updateUnsavedConfirmation(networkId, transaction, confirmations) {
+  const key = confirmationKey(networkId, transaction.txid);
+  const previous = confirmations.get(key);
+  const blockHeight = Number(transaction.blockHeight);
+  if (!previous || transaction.confirmed !== true || !Number.isSafeInteger(blockHeight) || blockHeight <= 0) return;
+  const blockTime = Number(transaction.blockTime) || (previous.blockHeight === blockHeight ? previous.blockTime : 0);
+  confirmations.set(key, { blockHeight, blockTime });
+}
+
 export function applyUnsavedConfirmations(history, networkId, confirmations) {
   return history.map((transaction) => {
     const confirmation = confirmations.get(confirmationKey(networkId, transaction.txid));
