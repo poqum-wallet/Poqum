@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyUnsavedConfirmations, confirmationKey, mergeHistoryPreservingConfirmation, reconcileConfirmationStatus, updateUnsavedConfirmation } from '../src/history-merge.js';
+import { applyUnsavedConfirmations, confirmationKey, mergeHistoryPreservingConfirmation, recordPendingConfirmation, reconcileConfirmationStatus, selectHistoryObservation, updateUnsavedConfirmation } from '../src/history-merge.js';
 
 test('refresh keeps a confirmation already established by a transaction status check', () => {
   const fresh = [{
@@ -102,4 +102,31 @@ test('older observations cannot overwrite newer confirmations, including lower r
   assert.deepEqual(confirmations.get(key), { blockHeight: 899, blockTime: 789, observedAt: 3 });
   const [history] = applyUnsavedConfirmations([{ txid: 'tx-race', confirmed: false }], 'mainnet', confirmations);
   assert.deepEqual(history, { txid: 'tx-race', confirmed: true, blockHeight: 899, blockTime: 789 });
+});
+
+test('a newer pending observation survives older confirmations and reloads', () => {
+  const confirmations = new Map();
+  const key = confirmationKey('mainnet', 'tx-reorg');
+  updateUnsavedConfirmation('mainnet', {
+    txid: 'tx-reorg', confirmed: true, blockHeight: 900, blockTime: 123,
+  }, confirmations, 1, { create: true });
+  recordPendingConfirmation('mainnet', 'tx-reorg', confirmations, 3);
+  updateUnsavedConfirmation('mainnet', {
+    txid: 'tx-reorg', confirmed: true, blockHeight: 901, blockTime: 456,
+  }, confirmations, 2, { create: true });
+  assert.equal(confirmations.get(key).observedAt, 3);
+  assert.deepEqual(applyUnsavedConfirmations([
+    { txid: 'tx-reorg', confirmed: true, blockHeight: 900 },
+  ], 'mainnet', confirmations), [{ txid: 'tx-reorg', confirmed: false, blockHeight: 0, blockTime: 0 }]);
+});
+
+test('duplicate address observations retain confirmation and flag disagreements for recheck', () => {
+  const pending = { txid: 'tx-1', confirmed: false, confirmationObservedAt: 1 };
+  const confirmed = { txid: 'tx-1', confirmed: true, blockHeight: 901, confirmationObservedAt: 2 };
+  const later = { ...confirmed, blockHeight: 899, confirmationObservedAt: 3 };
+  const result = selectHistoryObservation(selectHistoryObservation(pending, confirmed), later);
+  assert.equal(result.confirmed, true);
+  assert.equal(result.blockHeight, 899);
+  assert.equal(result.confirmationConflict, true);
+  assert.equal(selectHistoryObservation(confirmed, pending).confirmed, true);
 });

@@ -18,13 +18,30 @@ export function updateUnsavedConfirmation(networkId, transaction, confirmations,
   confirmations.set(key, { blockHeight, blockTime, observedAt });
 }
 
+export function recordPendingConfirmation(networkId, txid, confirmations, observedAt, { create = false } = {}) {
+  const key = confirmationKey(networkId, txid);
+  const previous = confirmations.get(key);
+  if ((!previous && !create) || !Number.isSafeInteger(observedAt) || (previous?.observedAt ?? -1) > observedAt) return;
+  confirmations.set(key, { confirmed: false, blockHeight: 0, blockTime: 0, observedAt });
+}
+
 export function applyUnsavedConfirmations(history, networkId, confirmations) {
   return history.map((transaction) => {
     const confirmation = confirmations.get(confirmationKey(networkId, transaction.txid));
     return confirmation ? {
-      ...transaction, confirmed: true, blockHeight: confirmation.blockHeight, blockTime: confirmation.blockTime,
+      ...transaction, confirmed: confirmation.confirmed !== false,
+      blockHeight: confirmation.blockHeight, blockTime: confirmation.blockTime,
     } : transaction;
   });
+}
+
+export function selectHistoryObservation(previous, next) {
+  if (!previous) return next;
+  const conflict = previous.confirmed !== next.confirmed;
+  const selected = previous.confirmed !== next.confirmed
+    ? (previous.confirmed ? previous : next)
+    : ((next.confirmationObservedAt ?? -1) > (previous.confirmationObservedAt ?? -1) ? next : previous);
+  return { ...selected, confirmationConflict: Boolean(previous.confirmationConflict || next.confirmationConflict || conflict) };
 }
 
 export function mergeHistoryPreservingConfirmation(freshHistory, previousHistory) {

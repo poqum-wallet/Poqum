@@ -179,6 +179,7 @@ test('reloading locks keeps an unsaved confirmation over an older snapshot', asy
   const pending = { txid: 'tx-self', direction: 'received', confirmed: false };
   const context = {
     activeNetworkId: 'mainnet', HISTORY_KEY: 'history', SNAPSHOT_KEY: 'snapshots',
+    storageWriteQueue: Promise.resolve(), networkSnapshotRevision: 0,
     sendMessage: async () => ({ ok: true, locks: {} }),
     chrome: { storage: { local: { get: async () => ({
       history: { mainnet: [pending] },
