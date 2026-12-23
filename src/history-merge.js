@@ -3,6 +3,17 @@ function historyKey(transaction) {
   return `${transaction.txid}:${direction}`;
 }
 
+export function confirmationKey(networkId, txid) {
+  return `${networkId}:${txid}`;
+}
+
+export function applyUnsavedConfirmations(history, networkId, confirmations) {
+  return history.map((transaction) => {
+    const confirmation = confirmations.get(confirmationKey(networkId, transaction.txid));
+    return confirmation ? { ...transaction, ...confirmation, confirmed: true } : transaction;
+  });
+}
+
 export function mergeHistoryPreservingConfirmation(freshHistory, previousHistory) {
   const previousByKey = new Map(previousHistory.map((transaction) => [historyKey(transaction), transaction]));
   return new Map(freshHistory.map((transaction) => {

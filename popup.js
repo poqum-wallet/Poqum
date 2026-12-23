@@ -1,5 +1,5 @@
 import { isValidSegwitAddress } from './src/bitcoin-address.js';
-import { mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from './src/history-merge.js';
+import { applyUnsavedConfirmations, confirmationKey, mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from './src/history-merge.js';
 import { isSupportedDappUrl } from './src/dapp-origin.js';
 import { maximumRecipientSats } from './src/send-amount.js';
 import { isReusableReceiveVault, supportsMultiVaultSpend } from './src/pqsb-spend-compatibility.js';
@@ -127,6 +127,7 @@ let currentSpend = null;
 let defaultLevel = 72;
 let activity = [];
 const historyConfirmationChecks = new Map();
+const unsavedConfirmations = new Map();
 let networkSnapshots = {};
 let storageWriteQueue = Promise.resolve();
 let balanceHidden = false;
@@ -1490,6 +1491,9 @@ async function checkTransactionConfirmation(tx) {
       tx.confirmed = true;
       tx.blockHeight = Number(status.block_height);
       tx.blockTime = Number(status.block_time || tx.blockTime || 0);
+      unsavedConfirmations.set(confirmationKey(networkId, tx.txid), {
+        blockHeight: tx.blockHeight, blockTime: tx.blockTime,
+      });
       try {
         const saved = await chrome.storage.local.get(HISTORY_KEY);
         const byNetwork = saved[HISTORY_KEY] && typeof saved[HISTORY_KEY] === 'object' ? saved[HISTORY_KEY] : {};
@@ -1674,7 +1678,8 @@ async function loadLocks({ isCurrent = () => true } = {}) {
   networkSnapshots = stored[SNAPSHOT_KEY] && typeof stored[SNAPSHOT_KEY] === 'object' && !Array.isArray(stored[SNAPSHOT_KEY]) ? stored[SNAPSHOT_KEY] : {};
   const savedHistory = stored[HISTORY_KEY] && typeof stored[HISTORY_KEY] === 'object' ? stored[HISTORY_KEY] : {};
   const cachedHistory = networkSnapshots[activeNetworkId]?.history;
-  activity = (Array.isArray(cachedHistory) ? cachedHistory : Array.isArray(savedHistory[activeNetworkId]) ? savedHistory[activeNetworkId] : [])
+  const history = Array.isArray(cachedHistory) ? cachedHistory : Array.isArray(savedHistory[activeNetworkId]) ? savedHistory[activeNetworkId] : [];
+  activity = applyUnsavedConfirmations(history, activeNetworkId, unsavedConfirmations)
     .sort(compareHistoryActivity)
     .slice(0, 10);
   renderVaults();
@@ -1776,10 +1781,11 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       const savedHistory = historyData[HISTORY_KEY] && typeof historyData[HISTORY_KEY] === 'object' ? historyData[HISTORY_KEY] : {};
       const snapshotHistory = networkSnapshots[historyNetworkId]?.history;
       const storedHistory = savedHistory[historyNetworkId];
-      const previousHistory = [...new Map([
+      const previousHistory = applyUnsavedConfirmations([...new Map([
         ...(Array.isArray(storedHistory) ? storedHistory : []),
         ...(Array.isArray(snapshotHistory) ? snapshotHistory : []),
-      ].filter((tx) => tx?.txid && historyDirection(tx)).map((tx) => [`${tx.txid}:${historyDirection(tx)}`, tx])).values()];
+      ].filter((tx) => tx?.txid && historyDirection(tx)).map((tx) => [`${tx.txid}:${historyDirection(tx)}`, tx])).values()],
+      historyNetworkId, unsavedConfirmations);
       const previousByTxid = new Map(previousHistory.map((tx) => [tx.txid, tx]));
       const previousSentByTxid = new Map(previousHistory
         .filter((tx) => historyDirection(tx) === 'sent')
@@ -1886,10 +1892,13 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       await Promise.allSettled(needsStatusCheck.map(async (tx) => {
         const status = await fetchJsonWithTimeout(`${apiBases[historyNetworkId]}/tx/${encodeURIComponent(tx.txid)}/status`, 7_000, 'cached transaction status', 'Mempool.space', refreshController.signal);
         Object.assign(tx, reconcileConfirmationStatus(tx, status));
+        if (status?.confirmed === false && !tx.confirmed) {
+          unsavedConfirmations.delete(confirmationKey(historyNetworkId, tx.txid));
+        }
       }));
       if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
       for (const tx of mergedHistory.values()) delete tx.confirmationNeedsRecheck;
-      activity = [...mergedHistory.values()]
+      activity = applyUnsavedConfirmations([...mergedHistory.values()], historyNetworkId, unsavedConfirmations)
         .sort(compareHistoryActivity)
         .slice(0, 10);
       savedHistory[historyNetworkId] = activity;
@@ -1898,6 +1907,11 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
     await reconcileDappBroadcasts(lockList, refreshController.signal);
     if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
     await persistNetworkState(locks, historyNetworkId, activity);
+    if (activeNetworkId === historyNetworkId) {
+      for (const tx of activity) {
+        if (tx.confirmed) unsavedConfirmations.delete(confirmationKey(historyNetworkId, tx.txid));
+      }
+    }
     await loadLocks();
     if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
     if (settingsDrawer.classList.contains('is-open') && !byId('drawer-addresses').hidden) renderDrawerAddresses();

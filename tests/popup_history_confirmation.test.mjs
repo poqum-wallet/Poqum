@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
+import { applyUnsavedConfirmations, confirmationKey } from '../src/history-merge.js';
 
 const popupSource = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
 const start = popupSource.indexOf('function historyCheckId(');
@@ -43,6 +44,8 @@ test('confirmed history row refreshes vault balances and persists the confirmed 
     HISTORY_KEY: 'history-key',
     activity: [tx],
     historyConfirmationChecks: new Map(),
+    unsavedConfirmations: new Map(),
+    confirmationKey,
     document: { querySelectorAll: () => [] },
     renderHistory() {},
     refreshBalances: async () => { refreshedBalances = true; },
@@ -135,6 +138,8 @@ for (const failingOperation of ['get', 'set']) {
     let renders = 0;
     let refreshes = 0;
     const context = {
+      unsavedConfirmations: new Map(),
+      confirmationKey,
       activeNetworkId: 'testnet4',
       apiBases: { testnet4: 'https://explorer.example/api' },
       fetchJsonWithTimeout: async () => ({ confirmed: true, block_height: 123, block_time: 456 }),
@@ -158,7 +163,30 @@ for (const failingOperation of ['get', 'set']) {
     assert.equal(renders, 1);
     assert.equal(refreshes, 1);
     assert.equal(checks.size, 0);
+    assert.equal(context.unsavedConfirmations.get(confirmationKey('testnet4', tx.txid)).blockHeight, 123);
     assert.ok(context.activity.every((entry) => entry.confirmed));
     assert.equal(context.activity[1].direction, 'received');
   });
 }
+
+test('reloading locks keeps an unsaved confirmation over an older snapshot', async () => {
+  const start = popupSource.indexOf('async function loadLocks(');
+  const end = popupSource.indexOf('\nasync function refreshBalances(', start);
+  assert.ok(start >= 0 && end > start);
+  const pending = { txid: 'tx-self', direction: 'received', confirmed: false };
+  const context = {
+    activeNetworkId: 'mainnet', HISTORY_KEY: 'history', SNAPSHOT_KEY: 'snapshots',
+    sendMessage: async () => ({ ok: true, locks: {} }),
+    chrome: { storage: { local: { get: async () => ({
+      history: { mainnet: [pending] },
+      snapshots: { mainnet: { history: [pending] } },
+    }) } } },
+    unsavedConfirmations: new Map([[confirmationKey('mainnet', 'tx-self'), { blockHeight: 900, blockTime: 123 }]]),
+    applyUnsavedConfirmations, compareHistoryActivity: () => 0, renderVaults() {},
+  };
+  const loadLocks = vm.runInNewContext(popupSource.slice(start, end) + '\nloadLocks;', context);
+  await loadLocks();
+  assert.equal(context.activity[0].confirmed, true);
+  assert.equal(context.activity[0].blockHeight, 900);
+  assert.equal(pending.confirmed, false);
+});

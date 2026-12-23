@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from '../src/history-merge.js';
+import { applyUnsavedConfirmations, confirmationKey, mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from '../src/history-merge.js';
 
 test('refresh keeps a confirmation already established by a transaction status check', () => {
   const fresh = [{
@@ -53,4 +53,21 @@ test('failed or inconclusive reorg recheck preserves cached confirmation', () =>
   assert.equal(reconciled.confirmed, true);
   assert.equal(reconciled.blockHeight, 900);
   assert.equal(reconciled.blockTime, 1_700_000_000);
+});
+
+test('reloading stale history preserves unsaved confirmations for both directions on the matching network', () => {
+  const saved = [
+    { txid: 'tx-self', direction: 'sent', confirmed: false },
+    { txid: 'tx-self', direction: 'received', confirmed: false },
+    { txid: 'tx-other', direction: 'received', confirmed: false },
+  ];
+  const confirmations = new Map([
+    [confirmationKey('mainnet', 'tx-self'), { blockHeight: 900, blockTime: 123 }],
+  ]);
+  const reloaded = applyUnsavedConfirmations(saved, 'mainnet', confirmations);
+  assert.deepEqual(reloaded.map((tx) => tx.confirmed), [true, true, false]);
+  assert.deepEqual(reloaded.slice(0, 2).map((tx) => tx.direction), ['sent', 'received']);
+  assert.equal(reloaded[0].blockHeight, 900);
+  assert.deepEqual(applyUnsavedConfirmations(saved, 'testnet4', confirmations), saved);
+  assert.equal(saved[0].confirmed, false);
 });
