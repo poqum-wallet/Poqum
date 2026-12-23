@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
-import { applyUnsavedConfirmations, confirmationKey } from '../src/history-merge.js';
+import { applyUnsavedConfirmations, confirmationKey, updateUnsavedConfirmation } from '../src/history-merge.js';
 
 const popupSource = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
 const start = popupSource.indexOf('function historyCheckId(');
@@ -46,6 +46,7 @@ test('confirmed history row refreshes vault balances and persists the confirmed 
     historyConfirmationChecks: new Map(),
     unsavedConfirmations: new Map(),
     confirmationKey,
+    updateUnsavedConfirmation, applyUnsavedConfirmations, confirmationObservationSequence: 0,
     document: { querySelectorAll: () => [] },
     renderHistory() {},
     refreshBalances: async () => { refreshedBalances = true; },
@@ -95,6 +96,7 @@ test('a rebuilt history row retains an in-flight check and receives its result',
   const { checkTransactionConfirmation, applyHistoryCheckState, historyCheckId } = vm.runInNewContext(confirmationSource, {
     activeNetworkId: 'testnet4',
     historyConfirmationChecks: checks,
+    confirmationObservationSequence: 0,
     apiBases: { testnet4: 'https://explorer.example/api' },
     document: { querySelectorAll: () => [liveWrap, otherWrap, unrelatedWrap] },
     fetchJsonWithTimeout: () => {
@@ -140,6 +142,7 @@ for (const failingOperation of ['get', 'set']) {
     const context = {
       unsavedConfirmations: new Map(),
       confirmationKey,
+      updateUnsavedConfirmation, applyUnsavedConfirmations, confirmationObservationSequence: 0,
       activeNetworkId: 'testnet4',
       apiBases: { testnet4: 'https://explorer.example/api' },
       fetchJsonWithTimeout: async () => ({ confirmed: true, block_height: 123, block_time: 456 }),

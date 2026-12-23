@@ -78,13 +78,28 @@ test('fresh confirmed metadata updates the marker before it overlays stale histo
   ]);
   updateUnsavedConfirmation('mainnet', {
     txid: 'tx-1', confirmed: true, blockHeight: 901, blockTime: 456,
-  }, confirmations);
+  }, confirmations, 2);
   const [reloaded] = applyUnsavedConfirmations([{ txid: 'tx-1', confirmed: false }], 'mainnet', confirmations);
   assert.equal(reloaded.confirmed, true);
   assert.equal(reloaded.blockHeight, 901);
   assert.equal(reloaded.blockTime, 456);
   updateUnsavedConfirmation('mainnet', {
     txid: 'tx-1', confirmed: false, blockHeight: 0,
-  }, confirmations);
+  }, confirmations, 3);
   assert.equal(confirmations.get(confirmationKey('mainnet', 'tx-1')).blockHeight, 901);
+});
+
+test('older observations cannot overwrite newer confirmations, including lower reorg heights', () => {
+  const confirmations = new Map();
+  const key = confirmationKey('mainnet', 'tx-race');
+  const observe = (blockHeight, blockTime, observedAt, create = false) => updateUnsavedConfirmation(
+    'mainnet', { txid: 'tx-race', confirmed: true, blockHeight, blockTime }, confirmations, observedAt, { create },
+  );
+  observe(901, 456, 2, true);
+  observe(900, 123, 1);
+  assert.deepEqual(confirmations.get(key), { blockHeight: 901, blockTime: 456, observedAt: 2 });
+  observe(899, 789, 3);
+  assert.deepEqual(confirmations.get(key), { blockHeight: 899, blockTime: 789, observedAt: 3 });
+  const [history] = applyUnsavedConfirmations([{ txid: 'tx-race', confirmed: false }], 'mainnet', confirmations);
+  assert.deepEqual(history, { txid: 'tx-race', confirmed: true, blockHeight: 899, blockTime: 789 });
 });

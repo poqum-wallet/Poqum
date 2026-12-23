@@ -128,6 +128,7 @@ let defaultLevel = 72;
 let activity = [];
 const historyConfirmationChecks = new Map();
 const unsavedConfirmations = new Map();
+let confirmationObservationSequence = 0;
 let networkSnapshots = {};
 let storageWriteQueue = Promise.resolve();
 let balanceHidden = false;
@@ -1490,27 +1491,22 @@ async function checkTransactionConfirmation(tx) {
       8_000,
       'transaction confirmation check',
     );
+    const observedAt = ++confirmationObservationSequence;
     if (status?.confirmed === true && Number(status.block_height) > 0) {
       tx.confirmed = true;
       tx.blockHeight = Number(status.block_height);
       tx.blockTime = Number(status.block_time || tx.blockTime || 0);
-      unsavedConfirmations.set(confirmationKey(networkId, tx.txid), {
-        blockHeight: tx.blockHeight, blockTime: tx.blockTime,
-      });
+      updateUnsavedConfirmation(networkId, tx, unsavedConfirmations, observedAt, { create: true });
       try {
         const saved = await chrome.storage.local.get(HISTORY_KEY);
         const byNetwork = saved[HISTORY_KEY] && typeof saved[HISTORY_KEY] === 'object' ? saved[HISTORY_KEY] : {};
         const entries = Array.isArray(byNetwork[networkId]) ? byNetwork[networkId] : [];
-        byNetwork[networkId] = entries.map((entry) => entry.txid === tx.txid
-          ? { ...entry, confirmed: true, blockHeight: tx.blockHeight, blockTime: tx.blockTime }
-          : entry);
+        byNetwork[networkId] = applyUnsavedConfirmations(entries, networkId, unsavedConfirmations);
         await chrome.storage.local.set({ [HISTORY_KEY]: byNetwork });
       } catch {
         // The network confirmation remains valid if local persistence fails.
       }
-      activity = activity.map((entry) => entry.txid === tx.txid
-        ? { ...entry, confirmed: true, blockHeight: tx.blockHeight, blockTime: tx.blockTime }
-        : entry);
+      if (activeNetworkId === networkId) activity = applyUnsavedConfirmations(activity, networkId, unsavedConfirmations);
       historyConfirmationChecks.delete(id);
       renderHistory();
       void refreshBalances({ networkId, networkOnly: true });
@@ -1751,7 +1747,11 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
         const loadTransactions = async (path) => {
           const response = await fetch(`${addressPath}/${path}`, { cache: 'no-store', signal: refreshController.signal });
           if (!response.ok) throw new Error(`${providerName} returned HTTP ${response.status}.`);
-          return response.json();
+          const transactions = await response.json();
+          const observedAt = ++confirmationObservationSequence;
+          return Array.isArray(transactions)
+            ? transactions.map((tx) => ({ ...tx, confirmationObservedAt: observedAt }))
+            : [];
         };
         const [chainResult, mempoolResult] = await Promise.allSettled([
           loadTransactions('txs'),
@@ -1779,6 +1779,8 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
     const selectedNetworkFailures = results.filter((result, index) => lockList[index].networkId === historyNetworkId
       && (result.status === 'rejected' || result.value?.historyError)).length;
     const relevantResults = results.filter((result) => result.status === 'fulfilled' && result.value.lock.networkId === historyNetworkId);
+    let refreshedHistory = null;
+    let savedConfirmationMarkers = null;
     {
       const historyData = await chrome.storage.local.get(HISTORY_KEY);
       const savedHistory = historyData[HISTORY_KEY] && typeof historyData[HISTORY_KEY] === 'object' ? historyData[HISTORY_KEY] : {};
@@ -1809,6 +1811,7 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
             + (!ownedAddresses.has(output.scriptpubkey_address) ? Number(output.value || 0) : 0), 0);
           const entry = {
             txid: tx.txid,
+            confirmationObservedAt: tx.confirmationObservedAt,
             walletInputSats,
             walletOutputSats,
             externalOutputSats,
@@ -1881,7 +1884,9 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
         }
         return [];
       }).filter((tx) => Number.isSafeInteger(tx.amountSats) && tx.amountSats > 0);
-      for (const tx of freshActivity) updateUnsavedConfirmation(historyNetworkId, tx, unsavedConfirmations);
+      for (const tx of freshActivity) {
+        updateUnsavedConfirmation(historyNetworkId, tx, unsavedConfirmations, byTxid.get(tx.txid)?.confirmationObservedAt);
+      }
       const historyKey = (tx) => `${tx.txid}:${historyDirection(tx)}`;
       const mergedHistory = mergeHistoryPreservingConfirmation(freshActivity, previousHistory);
       for (const tx of Array.isArray(previousHistory) ? previousHistory : []) {
@@ -1895,14 +1900,16 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
         || (!tx.confirmed && !byTxid.has(tx.txid))).slice(0, 20);
       await Promise.allSettled(needsStatusCheck.map(async (tx) => {
         const status = await fetchJsonWithTimeout(`${apiBases[historyNetworkId]}/tx/${encodeURIComponent(tx.txid)}/status`, 7_000, 'cached transaction status', 'Mempool.space', refreshController.signal);
+        const observedAt = ++confirmationObservationSequence;
         Object.assign(tx, reconcileConfirmationStatus(tx, status));
         if (status?.confirmed === true && Number(status.block_height) > 0) {
           updateUnsavedConfirmation(historyNetworkId, {
             txid: tx.txid, confirmed: true, blockHeight: status.block_height, blockTime: status.block_time,
-          }, unsavedConfirmations);
+          }, unsavedConfirmations, observedAt);
         }
         if (status?.confirmed === false && !tx.confirmed) {
-          unsavedConfirmations.delete(confirmationKey(historyNetworkId, tx.txid));
+          const key = confirmationKey(historyNetworkId, tx.txid);
+          if ((unsavedConfirmations.get(key)?.observedAt ?? -1) <= observedAt) unsavedConfirmations.delete(key);
         }
       }));
       if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
@@ -1910,16 +1917,18 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       activity = applyUnsavedConfirmations([...mergedHistory.values()], historyNetworkId, unsavedConfirmations)
         .sort(compareHistoryActivity)
         .slice(0, 10);
+      refreshedHistory = activity;
+      savedConfirmationMarkers = new Map(unsavedConfirmations);
       savedHistory[historyNetworkId] = activity;
       await chrome.storage.local.set({ [HISTORY_KEY]: savedHistory });
     }
     await reconcileDappBroadcasts(lockList, refreshController.signal);
     if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
-    await persistNetworkState(locks, historyNetworkId, activity);
-    if (activeNetworkId === historyNetworkId) {
-      for (const tx of activity) {
-        if (tx.confirmed) unsavedConfirmations.delete(confirmationKey(historyNetworkId, tx.txid));
-      }
+    await persistNetworkState(locks, historyNetworkId, refreshedHistory ?? activity);
+    for (const tx of refreshedHistory || []) {
+      const key = confirmationKey(historyNetworkId, tx.txid);
+      if (tx.confirmed && savedConfirmationMarkers?.has(key)
+        && unsavedConfirmations.get(key) === savedConfirmationMarkers.get(key)) unsavedConfirmations.delete(key);
     }
     await loadLocks();
     if (refreshController.signal.aborted) throw new Error('Refresh timed out.');

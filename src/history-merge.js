@@ -7,19 +7,23 @@ export function confirmationKey(networkId, txid) {
   return `${networkId}:${txid}`;
 }
 
-export function updateUnsavedConfirmation(networkId, transaction, confirmations) {
+export function updateUnsavedConfirmation(networkId, transaction, confirmations, observedAt, { create = false } = {}) {
   const key = confirmationKey(networkId, transaction.txid);
   const previous = confirmations.get(key);
   const blockHeight = Number(transaction.blockHeight);
-  if (!previous || transaction.confirmed !== true || !Number.isSafeInteger(blockHeight) || blockHeight <= 0) return;
-  const blockTime = Number(transaction.blockTime) || (previous.blockHeight === blockHeight ? previous.blockTime : 0);
-  confirmations.set(key, { blockHeight, blockTime });
+  if ((!previous && !create) || !Number.isSafeInteger(observedAt)
+    || (previous?.observedAt ?? -1) > observedAt || transaction.confirmed !== true
+    || !Number.isSafeInteger(blockHeight) || blockHeight <= 0) return;
+  const blockTime = Number(transaction.blockTime) || (previous?.blockHeight === blockHeight ? previous.blockTime : 0);
+  confirmations.set(key, { blockHeight, blockTime, observedAt });
 }
 
 export function applyUnsavedConfirmations(history, networkId, confirmations) {
   return history.map((transaction) => {
     const confirmation = confirmations.get(confirmationKey(networkId, transaction.txid));
-    return confirmation ? { ...transaction, ...confirmation, confirmed: true } : transaction;
+    return confirmation ? {
+      ...transaction, confirmed: true, blockHeight: confirmation.blockHeight, blockTime: confirmation.blockTime,
+    } : transaction;
   });
 }
 
