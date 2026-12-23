@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
-import { formatFiatSats } from '../src/fiat-currency.js';
+import { formatFiatAmount } from '../src/fiat-currency.js';
 import { FIAT_PRICE_TTL_MS } from '../src/fiat-price-cache.js';
 
 const source = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
@@ -19,7 +19,7 @@ test('Home keeps the last amount through a failed refresh and replaces it on suc
     selectedCurrency: 'EUR', activeNetworkId: 'mainnet', btcUsdPrice: 0, activeTransactionDetails: null,
     dappPaymentRequestId: null,
     fiatPrices: new Map(), fiatExpiryTimer: null, bitcoinPriceRequest: null,
-    BTC_PRICE_CACHE_TTL_MS: FIAT_PRICE_TTL_MS, formatFiatSats,
+    BTC_PRICE_CACHE_TTL_MS: FIAT_PRICE_TTL_MS, formatFiatAmount,
     fiatPriceCache: { refresh: async () => response, retryDelay: () => 30_000 },
     renderBalance() {}, renderHistory() {}, renderDappReviewFiatQuote() {}, clearTimeout() {},
     setTimeout: (_callback, delay) => { timers.push(delay); return timers.length; },

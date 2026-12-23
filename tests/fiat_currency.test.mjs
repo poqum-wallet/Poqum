@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { currencyGroups, currencyRadioIndex, fiatCurrencySymbol, formatFiatSats, freshFiatPrice, isFiatCurrency } from '../src/fiat-currency.js';
+import { currencyGroups, currencyRadioIndex, fiatCurrencySymbol, formatFiatAmount, formatFiatSats, freshFiatPrice, isFiatCurrency } from '../src/fiat-currency.js';
 
 test('currency picker groups popular currencies and searches by code or name', () => {
   const groups = currencyGroups();
@@ -13,6 +13,9 @@ test('currency picker groups popular currencies and searches by code or name', (
 });
 
 test('fiat amounts use the selected currency and support hiding values', () => {
+  assert.equal(formatFiatAmount(100_000_000, 'TRY', 824.26), '824.26');
+  assert.equal(formatFiatAmount(100_000_000, 'JPY', 12345), '12,345');
+  assert.equal(formatFiatAmount(100_000_000, 'none', 12345), '');
   assert.equal(formatFiatSats(100_000_000, 'USD', 12345), '≈ $12,345.00 USD');
   assert.equal(formatFiatSats(100_000_000, 'JPY', 12345), '≈ ¥12,345 JPY');
   assert.equal(formatFiatSats(100_000_000, 'TRY', 824.26), '≈ ₺824.26 TRY');
@@ -64,15 +67,24 @@ test('Home fiat loading uses a reduced motion aware skeleton', async () => {
   const css = await readFile(new URL('../popup.css', import.meta.url), 'utf8');
   assert.equal(fiatCurrencySymbol('JPY'), '¥');
   assert.equal(fiatCurrencySymbol('USD'), '$');
-  assert.match(js, /fiatCurrencySymbol\(selectedCurrency\)/);
   assert.match(js, /skeleton\.className = 'fiat-loading'/);
   assert.match(js, /balanceUsd\.setAttribute\('aria-busy', String\(showFiatSkeleton\)\)/);
-  assert.match(css, /\.currency-open \.fiat-loading\s*\{[^}]*animation: fiat-skeleton/);
-  assert.match(css, /prefers-reduced-motion: reduce\)\s*\{\s*\.currency-open \.fiat-loading\s*\{\s*animation: none/);
+  assert.match(css, /\.balance-fiat \.fiat-loading\s*\{[^}]*animation: fiat-skeleton/);
+  assert.match(css, /prefers-reduced-motion: reduce\)\s*\{\s*\.balance-fiat \.fiat-loading\s*\{\s*animation: none/);
 });
 
-test('currency button keeps a consistent pointer over its text and chevron', async () => {
+test('only the currency code opens the list with a dashed underline', async () => {
   const css = await readFile(new URL('../popup.css', import.meta.url), 'utf8');
-  assert.match(css, /\.currency-open \*\s*\{\s*cursor: pointer/);
-  assert.match(css, /\.currency-open svg\s*\{[^}]*pointer-events: none/);
+  const html = await readFile(new URL('../popup.html', import.meta.url), 'utf8');
+  assert.match(html, /<span id="total-balance-usd"[^>]*><\/span>\s*<button id="currency-open"[^>]*>USD<\/button>/);
+  assert.match(css, /\.currency-open\s*\{[^}]*border-bottom: 1\.5px dashed[^}]*cursor: pointer/);
+});
+
+test('Home balance typography and action spacing match the requested sizes', async () => {
+  const css = await readFile(new URL('../popup.css', import.meta.url), 'utf8');
+  assert.match(css, /\.home-view \.balance-card h1\s*\{[^}]*font-size: 38px/);
+  assert.match(css, /\.home-view \.balance-unit-toggle\s*\{[^}]*font-size: 15px/);
+  assert.match(css, /\.home-view \.balance-fiat\s*\{[^}]*font-size: 20px/);
+  assert.match(css, /\.home-view \.balance-actions\s*\{[^}]*margin-top: 20px/);
+  assert.match(css, /\.currency-open\s*\{[^}]*font-size: 14px/);
 });

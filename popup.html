@@ -303,7 +303,10 @@
         </div>
         <div class="balance-amount">
           <h1 id="balance-title"><span id="total-balance">0.00000000</span><button id="coin-unit" class="balance-unit-toggle" type="button" aria-label="Show balance in satoshis">tBTC</button></h1>
-          <button id="currency-open" class="balance-fiat currency-open" type="button" aria-haspopup="dialog" aria-expanded="false"><span id="total-balance-usd" aria-live="polite"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          <div class="balance-fiat">
+            <span id="total-balance-usd" aria-live="polite"></span>
+            <button id="currency-open" class="currency-open" type="button" aria-haspopup="dialog" aria-expanded="false">USD</button>
+          </div>
         </div>
         <div class="balance-actions">
           <button id="send-open" class="balance-action" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg><span>Send</span></button>

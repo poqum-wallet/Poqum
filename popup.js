@@ -8,7 +8,7 @@ import { enableBiometricUnlock, getBiometricPassphrase, hasBiometricUnlock } fro
 import { isMainScrollAtTop } from './src/home-history-scroll.js';
 import { observeBalanceCardForRefreshPosition } from './src/home-refresh-position.js';
 import { initializeLocalization } from './src/localization.js';
-import { FIAT_CURRENCY_KEY, currencyGroups, fiatCurrencySymbol, formatFiatSats, freshFiatPrice, isFiatCurrency } from './src/fiat-currency.js';
+import { FIAT_CURRENCY_KEY, currencyGroups, formatFiatAmount, freshFiatPrice, isFiatCurrency } from './src/fiat-currency.js';
 import { inertCurrencyBackground, moveCurrencyRadioFocus } from './src/currency-picker.js';
 import { createFiatPriceCache, FIAT_PRICE_CACHE_KEY, FIAT_PRICE_TTL_MS } from './src/fiat-price-cache.js';
 
@@ -967,10 +967,10 @@ function usdForSats(amountSats, networkId = activeNetworkId) {
   return `≈ $${((Number(amountSats || 0) / 100_000_000) * btcUsdPrice).toFixed(2)}`;
 }
 function homeFiatForSats(amountSats) {
-  if (selectedCurrency === 'none') return 'Show fiat value';
+  if (selectedCurrency === 'none') return '';
   const price = activeNetworkId !== 'mainnet' ? 0
     : fiatPrices.get(selectedCurrency)?.price || 0;
-  return formatFiatSats(amountSats, selectedCurrency, price, { allowZero: activeNetworkId !== 'mainnet' }) || selectedCurrency;
+  return formatFiatAmount(amountSats, selectedCurrency, price, { allowZero: activeNetworkId !== 'mainnet' });
 }
 
 
@@ -1226,6 +1226,9 @@ function renderBalance() {
     ? '••••••••'
     : balanceInSats ? Number(total).toLocaleString() : (total / 100_000_000).toFixed(8);
   const balanceUsd = byId('total-balance-usd');
+  const currencyButton = byId('currency-open');
+  currencyButton.textContent = selectedCurrency === 'none' ? 'Show fiat value' : selectedCurrency;
+  currencyButton.setAttribute('aria-label', selectedCurrency === 'none' ? 'Show fiat value' : `Change currency, ${selectedCurrency}`);
   const fiatPrice = fiatPrices.get(selectedCurrency)?.price || 0;
   const showFiatSkeleton = !balanceHidden && activeNetworkId === 'mainnet'
     && selectedCurrency !== 'none' && fiatLoadingCode === selectedCurrency && !(fiatPrice > 0);
@@ -1234,9 +1237,9 @@ function renderBalance() {
     const skeleton = document.createElement('span');
     skeleton.className = 'fiat-loading';
     skeleton.setAttribute('aria-hidden', 'true');
-    balanceUsd.replaceChildren(document.createTextNode(`≈ ${fiatCurrencySymbol(selectedCurrency)}`), skeleton);
+    balanceUsd.replaceChildren(skeleton);
   } else {
-    balanceUsd.textContent = balanceHidden ? '••••' : homeFiatForSats(total);
+    balanceUsd.textContent = selectedCurrency === 'none' ? '' : balanceHidden ? '••••' : homeFiatForSats(total);
   }
   byId('coin-unit').textContent = balanceInSats ? 'sats' : coinUnit();
   byId('coin-unit').setAttribute('aria-label', balanceInSats ? 'Show balance in BTC' : 'Show balance in satoshis');

@@ -42,13 +42,18 @@ export function currencyRadioIndex(index, count, key) {
   return -1;
 }
 
-export function formatFiatSats(sats, code, price, { allowZero = false } = {}) {
+export function formatFiatAmount(sats, code, price, { allowZero = false } = {}) {
   if (code === 'none' || !isFiatCurrency(code) || !Number.isFinite(price)
     || price < 0 || (price === 0 && !allowZero)) return '';
   const { minimumFractionDigits, maximumFractionDigits } = new Intl.NumberFormat('en-US', {
     style: 'currency', currency: code,
   }).resolvedOptions();
-  const amount = new Intl.NumberFormat('en-US', { minimumFractionDigits, maximumFractionDigits })
+  return new Intl.NumberFormat('en-US', { minimumFractionDigits, maximumFractionDigits })
     .format(Number(sats) / 100_000_000 * price);
+}
+
+export function formatFiatSats(sats, code, price, options) {
+  const amount = formatFiatAmount(sats, code, price, options);
+  if (!amount) return '';
   return `≈ ${fiatCurrencySymbol(code)}${amount} ${code}`;
 }
