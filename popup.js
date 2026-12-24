@@ -2041,6 +2041,7 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
           updated = await writeHistoryUpdate(historyNetworkId, { entries, refreshRevision: revision, refreshComplete: false });
         }
       }
+      if (!isLatestHistoryRefresh()) return false;
       refreshedHistory = applyUnsavedConfirmations(updated, historyNetworkId, unsavedConfirmations, confirmationObservations);
       const retainedTxids = new Set(refreshedHistory.map((tx) => tx.txid));
       const submittedTxids = new Set(nextHistory.map((tx) => tx.txid));
@@ -2057,6 +2058,7 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       if (activeNetworkId === historyNetworkId) activity = refreshedHistory;
     }
     if (!refreshController.signal.aborted) await reconcileDappBroadcasts(lockList, refreshController.signal).catch(() => {});
+    if (!isLatestHistoryRefresh()) return false;
     await persistNetworkState(locks, historyNetworkId, refreshedHistory ?? undefined);
     for (const tx of refreshedHistory || []) {
       const key = confirmationKey(historyNetworkId, tx.txid);
