@@ -107,12 +107,19 @@ function mergeRows(current, incoming, base, trimmed, batchRevision, watermark, t
 // All history updates go through the worker so popup and side panel writes share a queue.
 export function createHistoryStore(storage, historyKey, snapshotKey = 'pq-wallet-network-snapshots-v1') {
   let queue = Promise.resolve();
+  let accepting = true;
+  let lifecycleGeneration = 0;
   const watermarkKey = `${historyKey}-network-watermarks`;
   const refreshWatermarkKey = `${historyKey}-refresh-watermarks`;
   const trimmedKey = `${historyKey}-trimmed-rows`;
   const trimmedFloorKey = `${historyKey}-trimmed-floor`;
   const enqueue = (action) => {
-    const task = queue.catch(() => {}).then(action);
+    if (!accepting) return Promise.reject(new Error('History storage is paused.'));
+    const generation = lifecycleGeneration;
+    const task = queue.catch(() => {}).then(() => {
+      if (!accepting || generation !== lifecycleGeneration) throw new Error('History storage is paused.');
+      return action();
+    });
     queue = task;
     return task;
   };
@@ -158,6 +165,15 @@ export function createHistoryStore(storage, historyKey, snapshotKey = 'pq-wallet
   });
   const updateHistory = (update) => updateHistoryResult(update).then((result) => result.history);
   updateHistory.withRevalidation = updateHistoryResult;
+  updateHistory.pauseAndDrain = async () => {
+    accepting = false;
+    lifecycleGeneration += 1;
+    await queue.catch(() => {});
+  };
+  updateHistory.resume = () => {
+    accepting = true;
+    lifecycleGeneration += 1;
+  };
   updateHistory.beginObservation = () => enqueue(async () => {
     const key = `${historyKey}-observation-sequence`;
     const stored = await storage.get([key, historyKey, snapshotKey, watermarkKey, trimmedFloorKey]);

@@ -206,6 +206,47 @@ test('known fees retain their own revision when newer metadata has no fee', asyn
   assert.equal(rows[0].feeRevision, 2);
 });
 
+test('pausing history rejects new work and drains queued writes before erase removes keys', async () => {
+  let data = {};
+  let enteredSet;
+  let releaseSet;
+  const setEntered = new Promise((resolve) => { enteredSet = resolve; });
+  const blockedSet = new Promise((resolve) => { releaseSet = resolve; });
+  let shouldBlock = true;
+  const storage = {
+    get: async (keys) => Object.fromEntries(keys.map((key) => [key, structuredClone(data[key])])),
+    set: async (value) => {
+      if (shouldBlock) {
+        shouldBlock = false;
+        enteredSet();
+        await blockedSet;
+      }
+      data = { ...data, ...structuredClone(value) };
+    },
+    remove: async (keys) => { for (const key of keys) delete data[key]; },
+  };
+  const update = createHistoryStore(storage, 'history');
+  const inFlight = update({ networkId: 'mainnet', entries: [{ txid: 'erased', direction: 'received' }] });
+  await setEntered;
+  const queuedUpdate = update({ networkId: 'testnet4', entries: [{ txid: 'queued', direction: 'received' }] });
+  const queuedObservation = update.beginObservation();
+  const draining = update.pauseAndDrain();
+  await assert.rejects(update({ networkId: 'mainnet', entries: [] }), /paused/);
+  await assert.rejects(update.beginObservation(), /paused/);
+  releaseSet();
+  await inFlight;
+  await draining;
+  await assert.rejects(queuedUpdate, /paused/);
+  await assert.rejects(queuedObservation, /paused/);
+  await storage.remove(['history', 'history-observation-sequence', 'history-network-watermarks',
+    'history-refresh-watermarks', 'history-trimmed-rows', 'history-trimmed-floor']);
+  assert.equal(data.history, undefined);
+  assert.equal(data['history-observation-sequence'], undefined);
+  update.resume();
+  await update({ networkId: 'mainnet', entries: [{ txid: 'new-wallet', direction: 'received' }] });
+  assert.equal(data.history.mainnet[0].txid, 'new-wallet');
+});
+
 for (const order of ['older-first', 'newer-first']) {
   test(`a newer pending refresh wins over an older confirmed refresh when ${order}`, async () => {
     const pending = { txid: 'tx', direction: 'received', confirmed: false, blockHeight: 0, blockTime: 0 };

@@ -62,27 +62,26 @@ test('a delayed lock reload rereads history when other windows update it', async
   assert.equal(reads.length, 3);
 });
 
-test('queued snapshot writes capture their own payload', async () => {
+test('snapshot writes capture one network payload for the worker queue', async () => {
   const start = source.indexOf('function queueNetworkSnapshotsWrite(');
   const end = source.indexOf('\nfunction renderBalance(', start);
   assert.ok(start >= 0 && end > start);
-  let release;
   const writes = [];
   const original = { mainnet: { history: [{ txid: 'tx-1', confirmed: true }] } };
   const context = {
-    historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
     networkSnapshots: original, networkSnapshotRevision: 0, SNAPSHOT_KEY: 'snapshots',
-    storageWriteQueue: new Promise((resolve) => { release = resolve; }),
+    storageWriteQueue: Promise.resolve(),
     structuredClone,
-    chrome: { storage: { local: { set: async (value) => { writes.push(value); } } } },
+    sendMessage: async (message) => { writes.push(message); return { ok: true }; },
   };
   const enqueue = vm.runInNewContext(source.slice(start, end) + '\nqueueNetworkSnapshotsWrite;', context);
-  const write = enqueue();
+  const write = enqueue('mainnet');
   original.mainnet.history[0].confirmed = false;
   context.networkSnapshots = { mainnet: { history: [] } };
-  release();
   await write;
-  assert.equal(writes[0].snapshots.mainnet.history[0].confirmed, true);
+  assert.equal(writes[0].type, 'pqsb:update-network-snapshot');
+  assert.equal(writes[0].networkId, 'mainnet');
+  assert.equal(writes[0].snapshot.history[0].confirmed, true);
   assert.equal(context.networkSnapshotRevision, 1);
 });
 

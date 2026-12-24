@@ -12,6 +12,7 @@ import { applyWalletDisplayMode, createDisplayModeQueue, WALLET_DISPLAY_MODE_KEY
 import { createLocalePreferenceCoordinator } from './locale-preference.js';
 import { supportsMultiVaultSpend } from './pqsb-spend-compatibility.js';
 import { createHistoryStore } from './history-storage.js';
+import { createNetworkSnapshotStore } from './network-snapshot-storage.js';
 
 let corePromise;
 let lockWriteQueue = Promise.resolve();
@@ -36,6 +37,7 @@ const AUTO_LOCK_ALARM = 'pq-wallet-auto-lock';
 const HISTORY_KEY = 'pq-wallet-transaction-history-v1';
 const SNAPSHOT_KEY = 'pq-wallet-network-snapshots-v1';
 const updateHistory = createHistoryStore(chrome.storage.local, HISTORY_KEY);
+const updateNetworkSnapshot = createNetworkSnapshotStore(chrome.storage.local, SNAPSHOT_KEY);
 const PBKDF2_ITERATIONS = 600_000;
 const RECOVERY_NETWORK_KEY = 'pq-wallet-active-network-v1';
 const RECOVERY_LEVEL_KEY = 'pq-wallet-default-pqsb-level-v1';
@@ -78,6 +80,11 @@ let pendingDappWriteQueue = Promise.resolve();
 let pendingDappRestorePromise = null;
 let walletErasing = false;
 let walletEraseGeneration = 0;
+
+function runHistoryOperation(action) {
+  if (walletErasing) return Promise.reject(new Error('The wallet is being erased.'));
+  return action();
+}
 
 const pendingDappMaps = {
   connect: pendingDappConnections,
@@ -1793,8 +1800,11 @@ async function eraseWallet() {
   if (walletErasing) throw new Error('Wallet erase is already in progress.');
   walletErasing = true;
   walletEraseGeneration += 1;
+  const historyDrain = updateHistory.pauseAndDrain();
+  const snapshotDrain = updateNetworkSnapshot.pauseAndDrain();
   const previousLockWriteQueue = lockWriteQueue;
   const task = (async () => {
+    await Promise.all([historyDrain, snapshotDrain]);
     // Drain and clear the connection queue before taking the wallet queue.
     // Payment signing uses connection -> wallet order, so erase must not hold
     // the wallet queue while waiting for an in-flight connection operation.
@@ -1820,7 +1830,11 @@ async function eraseWallet() {
     });
     return eraseTask;
   })();
-  const guardedTask = task.finally(() => { walletErasing = false; });
+  const guardedTask = task.finally(() => {
+    walletErasing = false;
+    updateHistory.resume();
+    updateNetworkSnapshot.resume();
+  });
   lockWriteQueue = guardedTask.catch(() => {});
   return guardedTask;
 }
@@ -2421,9 +2435,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       : message?.type === 'pqsb:get-locks'
         ? getLocks().then((locks) => ({ locks }))
       : message?.type === 'pqsb:update-history'
-        ? updateHistory.withRevalidation(message)
+        ? runHistoryOperation(() => updateHistory.withRevalidation(message))
       : message?.type === 'pqsb:begin-history-observation'
-        ? updateHistory.beginObservation().then((revision) => ({ revision }))
+        ? runHistoryOperation(() => updateHistory.beginObservation().then((revision) => ({ revision })))
+      : message?.type === 'pqsb:update-network-snapshot'
+        ? isExtensionPage(sender)
+          ? updateNetworkSnapshot(message.networkId, message.snapshot)
+          : Promise.reject(new Error('Only Poqum pages can save network snapshots.'))
       : message?.type === 'pqsb:import-locks'
         ? updateLocks((locks) => {
           const addresses = new Set(Object.values(locks).map((lock) => `${lock.networkId}:${lock.address}`));

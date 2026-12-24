@@ -1259,16 +1259,17 @@ function persistNetworkState(locks, networkId, history = undefined) {
     checkedAt,
     ...(Array.isArray(history) ? { history: history.slice(0, 10) } : {}),
   };
-  return queueNetworkSnapshotsWrite();
+  return queueNetworkSnapshotsWrite(networkId);
 }
 
-function queueNetworkSnapshotsWrite() {
+function queueNetworkSnapshotsWrite(networkId) {
   networkSnapshotRevision++;
-  const snapshotsToWrite = structuredClone(networkSnapshots);
-  storageWriteQueue = storageWriteQueue.catch(() => {}).then(() => chrome.storage.local.set({
-    [SNAPSHOT_KEY]: snapshotsToWrite,
-  }));
-  return storageWriteQueue;
+  const snapshot = structuredClone(networkSnapshots[networkId] || {});
+  const write = sendMessage({ type: 'pqsb:update-network-snapshot', networkId, snapshot }).then((result) => {
+    if (!result?.ok) throw new Error(result?.error || 'Could not save the network snapshot.');
+  });
+  storageWriteQueue = Promise.all([storageWriteQueue.catch(() => {}), write]).then(() => undefined);
+  return write;
 }
 
 function renderBalance() {
@@ -3592,7 +3593,7 @@ async function submitSignedSpend(spend) {
           renderHistory();
         }
         networkSnapshots[spend.lock.networkId] = { ...networkSnapshots[spend.lock.networkId], history };
-        await queueNetworkSnapshotsWrite();
+        await queueNetworkSnapshotsWrite(spend.lock.networkId);
       } catch {
         // The network already accepted the transaction. A later refresh can recover its history.
       }
