@@ -131,6 +131,16 @@ test('duplicate address observations retain confirmation and flag disagreements 
   assert.equal(selectHistoryObservation(confirmed, pending).confirmed, true);
 });
 
+test('duplicate address observations retain a known fee in either order', () => {
+  const missing = { txid: 'tx', confirmed: true, confirmationObservedAt: 2, feeSats: null };
+  const known = { ...missing, feeSats: 100 };
+  assert.equal(selectHistoryObservation(missing, known).feeSats, 100);
+  assert.equal(selectHistoryObservation(known, missing).feeSats, 100);
+  assert.equal(selectHistoryObservation({ ...missing, confirmed: false, feeSats: 0 }, missing).feeSats, 0);
+  assert.equal(selectHistoryObservation(missing, { ...known, feeSats: -1 }).feeSats, null);
+  assert.equal(selectHistoryObservation({ ...known, feeSats: 200 }, known).feeSats, 200);
+});
+
 test('self-transfer inference uses the transaction outputs to exclude the change vault', () => {
   const transaction = {
     walletInputSats: 10_000, walletOutputSats: 9_000, blockTime: 1_700_000_000,

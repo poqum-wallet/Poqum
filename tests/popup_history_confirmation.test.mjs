@@ -2,7 +2,17 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
-import { applyUnsavedConfirmations, confirmationKey, updateUnsavedConfirmation } from '../src/history-merge.js';
+import { applyUnsavedConfirmations, confirmationKey, recordConfirmationObservation } from '../src/history-merge.js';
+import { createHistoryStore } from '../src/history-storage.js';
+
+function connectObservation(context) {
+  context.beginHistoryObservation = () => ++context.confirmationObservationSequence;
+}
+
+function historyWriter(storage, key) {
+  const update = createHistoryStore(storage, key);
+  return (networkId, change) => update({ networkId, ...change });
+}
 
 const popupSource = await readFile(new URL('../popup.js', import.meta.url), 'utf8');
 const start = popupSource.indexOf('function historyCheckId(');
@@ -33,7 +43,8 @@ test('confirmed history row refreshes vault balances and persists the confirmed 
   const storedHistory = { testnet4: [{ ...tx, direction: 'received' }] };
   let savedHistory;
   let refreshedBalances = false;
-  const { checkTransactionConfirmation: handler } = vm.runInNewContext(confirmationSource, {
+  const context = {
+    historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
     activeNetworkId: 'testnet4',
     apiBases: { testnet4: 'https://explorer.example/api' },
     fetchJsonWithTimeout: async () => ({ confirmed: true, block_height: 123, block_time: 456 }),
@@ -46,14 +57,17 @@ test('confirmed history row refreshes vault balances and persists the confirmed 
     historyConfirmationChecks: new Map(),
     unsavedConfirmations: new Map(),
     confirmationKey,
-    updateUnsavedConfirmation, applyUnsavedConfirmations, confirmationObservationSequence: 0,
+    recordConfirmationObservation, confirmationObservations: new Map(), applyUnsavedConfirmations, confirmationObservationSequence: 0,
     document: { querySelectorAll: () => [] },
     renderHistory() {},
     refreshBalances: async () => { refreshedBalances = true; },
     setHistorySubtitle: (_row, text) => { subtitle.textContent = text; },
     transactionTimeLabel: () => 'Today',
     window: { setTimeout() {} },
-  });
+  };
+  connectObservation(context);
+  context.writeHistoryUpdate = historyWriter(context.chrome.storage.local, 'history-key');
+  const { checkTransactionConfirmation: handler } = vm.runInNewContext(confirmationSource, context);
 
   await handler(tx, row, wrap, checkButton);
 
@@ -93,10 +107,12 @@ test('a rebuilt history row retains an in-flight check and receives its result',
   let requests = 0;
   const checks = new Map();
   const timers = [];
-  const { checkTransactionConfirmation, applyHistoryCheckState, historyCheckId } = vm.runInNewContext(confirmationSource, {
+  const context = {
+    historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
     activeNetworkId: 'testnet4',
     historyConfirmationChecks: checks,
     confirmationObservationSequence: 0,
+    confirmationObservations: new Map(), unsavedConfirmations: new Map(), recordConfirmationObservation, applyUnsavedConfirmations,
     apiBases: { testnet4: 'https://explorer.example/api' },
     document: { querySelectorAll: () => [liveWrap, otherWrap, unrelatedWrap] },
     fetchJsonWithTimeout: () => {
@@ -104,9 +120,13 @@ test('a rebuilt history row retains an in-flight check and receives its result',
       return new Promise((resolve) => { resolveStatus = resolve; });
     },
     setHistorySubtitle: (row, message) => { row.subtitle = message; },
+    renderHistory() {},
     window: { setTimeout: (callback) => timers.push(callback) },
-  });
+  };
+  connectObservation(context);
+  const { checkTransactionConfirmation, applyHistoryCheckState, historyCheckId } = vm.runInNewContext(confirmationSource, context);
   const pending = checkTransactionConfirmation(tx);
+  await Promise.resolve();
   assert.equal(liveWrap.icon.disabled, true);
   assert.equal(otherWrap.icon.disabled, true);
   assert.equal(unrelatedWrap.icon.disabled, false);
@@ -140,9 +160,10 @@ for (const failingOperation of ['get', 'set']) {
     let renders = 0;
     let refreshes = 0;
     const context = {
+      historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
       unsavedConfirmations: new Map(),
       confirmationKey,
-      updateUnsavedConfirmation, applyUnsavedConfirmations, confirmationObservationSequence: 0,
+      recordConfirmationObservation, confirmationObservations: new Map(), applyUnsavedConfirmations, confirmationObservationSequence: 0,
       activeNetworkId: 'testnet4',
       apiBases: { testnet4: 'https://explorer.example/api' },
       fetchJsonWithTimeout: async () => ({ confirmed: true, block_height: 123, block_time: 456 }),
@@ -160,6 +181,8 @@ for (const failingOperation of ['get', 'set']) {
       renderHistory: () => { renders++; },
       refreshBalances: async () => { refreshes++; },
     };
+    connectObservation(context);
+  context.writeHistoryUpdate = historyWriter(context.chrome.storage.local, 'history-key');
     const { checkTransactionConfirmation } = vm.runInNewContext(confirmationSource, context);
     await checkTransactionConfirmation(tx);
     assert.equal(tx.confirmed, true);
@@ -178,15 +201,16 @@ test('reloading locks keeps an unsaved confirmation over an older snapshot', asy
   assert.ok(start >= 0 && end > start);
   const pending = { txid: 'tx-self', direction: 'received', confirmed: false };
   const context = {
+    historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
     activeNetworkId: 'mainnet', HISTORY_KEY: 'history', SNAPSHOT_KEY: 'snapshots',
-    storageWriteQueue: Promise.resolve(), networkSnapshotRevision: 0,
+    storageWriteQueue: Promise.resolve(), networkSnapshotRevision: 0, historyStorageRevision: 0,
     sendMessage: async () => ({ ok: true, locks: {} }),
     chrome: { storage: { local: { get: async () => ({
       history: { mainnet: [pending] },
       snapshots: { mainnet: { history: [pending] } },
     }) } } },
     unsavedConfirmations: new Map([[confirmationKey('mainnet', 'tx-self'), { blockHeight: 900, blockTime: 123 }]]),
-    applyUnsavedConfirmations, compareHistoryActivity: () => 0, renderVaults() {},
+    confirmationObservations: new Map(), reconcileHistoryStorage() {}, applyUnsavedConfirmations, compareHistoryActivity: () => 0, renderVaults() {},
   };
   const loadLocks = vm.runInNewContext(popupSource.slice(start, end) + '\nloadLocks;', context);
   await loadLocks();
