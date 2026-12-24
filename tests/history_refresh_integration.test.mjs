@@ -476,7 +476,10 @@ test('a slow second network does not hold up the selected network history', asyn
   const slow = new Promise((resolve) => { release = () => resolve({ ok: true, json: async () => [] }); });
   const fetch = ui.context.fetch;
   ui.context.fetch = async (...args) => {
-    if (args[0].startsWith('https://other.test')) { started(); return slow; }
+    try {
+      const requestUrl = new URL(args[0]);
+      if (requestUrl.protocol === 'https:' && requestUrl.hostname === 'other.test') { started(); return slow; }
+    } catch {}
     return fetch(...args);
   };
   let timeout;
