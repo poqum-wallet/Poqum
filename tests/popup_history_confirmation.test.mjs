@@ -155,6 +155,47 @@ test('a rebuilt history row retains an in-flight check and receives its result',
   assert.equal(otherWrap.dataset.checkState, undefined);
 });
 
+test('a late confirmation response from an old wallet cannot repopulate cleared state', async () => {
+  const tx = { txid: 'd'.repeat(64), networkId: 'testnet4', confirmed: false };
+  const confirmationObservations = new Map();
+  const unsavedConfirmations = new Map();
+  const checks = new Map();
+  let releaseStatus, markStarted;
+  const statusStarted = new Promise((resolve) => { markStarted = resolve; });
+  let renders = 0;
+  const context = {
+    walletDataEpoch: 'old-wallet',
+    historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
+    activeNetworkId: 'testnet4', historyConfirmationChecks: checks,
+    confirmationObservationSequence: 0, confirmationObservations, unsavedConfirmations,
+    recordConfirmationObservation, applyUnsavedConfirmations, confirmationKey,
+    apiBases: { testnet4: 'https://explorer.example/api' },
+    document: { querySelectorAll: () => [] },
+    fetchJsonWithTimeout: () => {
+      markStarted();
+      return new Promise((resolve) => { releaseStatus = resolve; });
+    },
+    beginHistoryObservation: async () => 1,
+    writeHistoryUpdate: async () => { throw new Error('Old wallet epoch must be rejected'); },
+    renderHistory: () => { renders += 1; }, refreshBalances: async () => {},
+    window: { setTimeout() {} },
+  };
+  connectObservation(context);
+  const { checkTransactionConfirmation } = vm.runInNewContext(confirmationSource, context);
+  const checking = checkTransactionConfirmation(tx);
+  await statusStarted;
+  context.walletDataEpoch = 'new-wallet';
+  checks.clear();
+  confirmationObservations.clear();
+  unsavedConfirmations.clear();
+  releaseStatus({ confirmed: true, block_height: 901, block_time: 456 });
+  await checking;
+  assert.equal(confirmationObservations.size, 0);
+  assert.equal(unsavedConfirmations.size, 0);
+  assert.equal(checks.size, 0);
+  assert.equal(renders, 0);
+});
+
 for (const failingOperation of ['get', 'set']) {
   test(`confirmed status is rendered when history storage ${failingOperation} fails`, async () => {
     const tx = { txid: 'c'.repeat(64), networkId: 'testnet4', confirmed: false };
@@ -221,4 +262,36 @@ test('reloading locks keeps an unsaved confirmation over an older snapshot', asy
   assert.equal(context.activity[0].confirmed, true);
   assert.equal(context.activity[0].blockHeight, 900);
   assert.equal(pending.confirmed, false);
+});
+
+test('adopting a different wallet epoch clears confirmation state before loading history', async () => {
+  const start = popupSource.indexOf('async function loadLocks(');
+  const end = popupSource.indexOf('\nasync function refreshBalances(', start);
+  const pending = { txid: 'same-txid', direction: 'received', confirmed: false, blockHeight: 0 };
+  const unsavedConfirmations = new Map([
+    [confirmationKey('mainnet', pending.txid), { confirmed: true, blockHeight: 900, blockTime: 123, observedAt: 8 }],
+  ]);
+  const confirmationObservations = new Map([
+    [confirmationKey('mainnet', pending.txid), { confirmed: true, blockHeight: 900, blockTime: 123, observedAt: 8 }],
+  ]);
+  const historyConfirmationChecks = new Map([
+    [`history-check-mainnet-${pending.txid}`, { phase: 'checking', message: 'Checking confirmation…' }],
+  ]);
+  const context = {
+    walletDataEpoch: 'old-wallet',
+    historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
+    activeNetworkId: 'mainnet', HISTORY_KEY: 'history', SNAPSHOT_KEY: 'snapshots',
+    storageWriteQueue: Promise.resolve(), networkSnapshotRevision: 0, historyStorageRevision: 0,
+    allLocks: [], networkSnapshots: {}, unsavedConfirmations, confirmationObservations, historyConfirmationChecks,
+    sendMessage: async () => ({ ok: true, locks: {}, walletDataEpoch: 'new-wallet' }),
+    chrome: { storage: { local: { get: async () => ({ history: { mainnet: [pending] } }) } } },
+    reconcileHistoryStorage() {}, applyUnsavedConfirmations, compareHistoryActivity: () => 0, renderVaults() {},
+  };
+  const loadLocks = vm.runInNewContext(popupSource.slice(start, end) + '\nloadLocks;', context);
+  await loadLocks();
+  assert.equal(context.walletDataEpoch, 'new-wallet');
+  assert.equal(unsavedConfirmations.size, 0);
+  assert.equal(confirmationObservations.size, 0);
+  assert.equal(historyConfirmationChecks.size, 0);
+  assert.equal(context.activity[0].confirmed, false);
 });

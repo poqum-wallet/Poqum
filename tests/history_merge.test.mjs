@@ -200,3 +200,22 @@ test('a pending status recheck updates every row for a self-transfer', async () 
     [false, 0], [false, 0],
   ]);
 });
+
+test('a stale wallet status response cannot restore cleared confirmation state', async () => {
+  const history = [{ txid: 'same-txid', direction: 'received', confirmed: false, blockHeight: 0 }];
+  const confirmations = new Map();
+  const observations = new Map();
+  let current = true;
+  let release;
+  const checking = recheckHistoryConfirmations(history, {
+    networkId: 'mainnet', confirmations, observations, shouldCheck: () => true,
+    nextObservation: () => 1, isCurrent: () => current,
+    fetchStatus: () => new Promise((resolve) => { release = resolve; }),
+  });
+  current = false;
+  release({ confirmed: true, block_height: 901, block_time: 456 });
+  await checking;
+  assert.equal(confirmations.size, 0);
+  assert.equal(observations.size, 0);
+  assert.equal(history[0].confirmed, false);
+});

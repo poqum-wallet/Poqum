@@ -1573,6 +1573,7 @@ async function checkTransactionConfirmation(tx) {
       8_000,
       'transaction confirmation check',
     );
+    if (walletDataEpoch !== operationWalletEpoch) return;
     if (typeof status?.confirmed !== 'boolean'
       || (status.confirmed && !(Number.isSafeInteger(status.block_height) && status.block_height > 0))) {
       throw new Error('Invalid confirmation response.');
@@ -1590,6 +1591,7 @@ async function checkTransactionConfirmation(tx) {
       } catch {
         // The network confirmation remains valid if local persistence fails.
       }
+      if (walletDataEpoch !== operationWalletEpoch) return;
       if (activeNetworkId === networkId) activity = applyUnsavedConfirmations(activity, networkId, unsavedConfirmations, confirmationObservations);
       historyConfirmationChecks.delete(id);
       renderHistory();
@@ -1602,6 +1604,7 @@ async function checkTransactionConfirmation(tx) {
   } finally {
     await finishObservation();
   }
+  if (walletDataEpoch !== operationWalletEpoch) return;
   historyConfirmationChecks.set(id, feedback);
   updateLive(feedback);
   for (const wrap of historyCheckWraps(id)) {
@@ -1650,6 +1653,7 @@ async function showTransactionDetails(tx) {
       8_000,
       'transaction details',
     );
+    if (walletDataEpoch !== operationWalletEpoch) return;
     if (activeTransactionDetails !== tx) return;
     const feeRevision = tx.feeRevision ?? (tx.feeSats != null ? tx.metadataRevision || 0 : 0);
     if (details?.fee != null && Number.isSafeInteger(Number(details.fee)) && Number(details.fee) >= 0 && observedAt >= feeRevision) {
@@ -1669,6 +1673,7 @@ async function showTransactionDetails(tx) {
         tip = Number(await fetchJsonWithTimeout(`${apiBases[networkId]}/blocks/tip/height`, 5_000, 'block height'));
       } catch {}
     }
+    if (walletDataEpoch !== operationWalletEpoch) return;
     if (activeTransactionDetails !== tx) return;
     Object.assign(tx, applyUnsavedConfirmations([tx], networkId, unsavedConfirmations, confirmationObservations)[0]);
     tx.confirmations = tx.confirmed && Number.isSafeInteger(tip) && tip >= tx.blockHeight
@@ -1683,6 +1688,7 @@ async function showTransactionDetails(tx) {
         feeSats: tx.feeSats, feeRevision: tx.feeRevision, metadataRevision: tx.metadataRevision, confirmations: tx.confirmations,
       },
     } }, { walletEpoch: operationWalletEpoch });
+    if (walletDataEpoch !== operationWalletEpoch) return;
     renderHistory();
   } catch {
     // Keep the transaction sheet usable with cached history when details are unavailable.
@@ -1788,7 +1794,13 @@ async function loadLocks({ isCurrent = () => true, walletEpoch = null } = {}) {
     || (typeof walletEpoch === 'string' && lockResult.walletDataEpoch !== walletEpoch)) {
     throw new Error('The wallet changed while loading. Reload Poqum and try again.');
   }
+  const previousWalletDataEpoch = walletDataEpoch;
   walletDataEpoch = lockResult.walletDataEpoch;
+  if (previousWalletDataEpoch !== walletDataEpoch) {
+    unsavedConfirmations.clear();
+    confirmationObservations.clear();
+    historyConfirmationChecks.clear();
+  }
   const saved = lockResult.locks && typeof lockResult.locks === 'object' && !Array.isArray(lockResult.locks) ? lockResult.locks : {};
   allLocks = Object.values(saved).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   if (snapshotRevision === networkSnapshotRevision) {
@@ -1812,7 +1824,8 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
   const finishObservation = historyObservationScopes.begin(historyNetworkId);
   const requestId = ++refreshGeneration;
   historyRefreshRequests.set(historyNetworkId, requestId);
-  const isLatestHistoryRefresh = () => historyRefreshRequests.get(historyNetworkId) === requestId;
+  const isLatestHistoryRefresh = () => historyRefreshRequests.get(historyNetworkId) === requestId
+    && walletDataEpoch === refreshWalletEpoch;
   const indicatorRequestId = historyNetworkId === activeNetworkId ? ++refreshIndicatorRequestGeneration : null;
   const refreshController = new AbortController();
   const refreshTimeout = setTimeout(() => refreshController.abort(), 20_000);
@@ -1936,6 +1949,7 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
     let savedConfirmationMarkers = null;
     {
       const historyData = await chrome.storage.local.get(HISTORY_KEY);
+      if (!isLatestHistoryRefresh()) return false;
       const savedHistory = historyData[HISTORY_KEY] && typeof historyData[HISTORY_KEY] === 'object' ? historyData[HISTORY_KEY] : {};
       reconcileHistoryStorage(savedHistory);
       const storedHistory = savedHistory[historyNetworkId];
@@ -2034,6 +2048,7 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
         networkId: historyNetworkId,
         confirmations: unsavedConfirmations,
         observations: confirmationObservations,
+        isCurrent: isLatestHistoryRefresh,
         shouldCheck: (tx) => tx.confirmationNeedsRecheck || !byTxid.has(tx.txid),
         nextObservation: () => refreshObservation,
         fetchStatus: (txid) => fetchJsonWithTimeout(

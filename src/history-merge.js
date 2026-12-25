@@ -167,12 +167,13 @@ export function inferSelfTransferAmount(transaction, previousSent, ownedAddresse
 }
 
 export async function recheckHistoryConfirmations(history, {
-  networkId, confirmations, observations, shouldCheck, fetchStatus, nextObservation, limit = 20,
+  networkId, confirmations, observations, shouldCheck, fetchStatus, nextObservation, isCurrent = () => true, limit = 20,
 }) {
   const txids = [...new Set(history.filter(shouldCheck).map((tx) => tx.txid))].slice(0, limit);
   return Promise.allSettled(txids.map(async (txid) => {
     const observedAt = nextObservation();
     const status = await fetchStatus(txid);
+    if (!isCurrent()) return;
     recordConfirmationObservation(networkId, {
       txid, confirmed: status?.confirmed, blockHeight: status?.block_height, blockTime: status?.block_time,
     }, confirmations, observations || confirmations, observedAt);

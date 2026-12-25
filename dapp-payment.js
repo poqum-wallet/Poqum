@@ -206,11 +206,15 @@ async function prepareReview() {
       return;
     }
     const response = await send({ type: 'pqsb:get-locks' });
+    if (typeof response.walletDataEpoch !== 'string') throw new Error('Could not verify the current wallet. Reload Poqum and try again.');
+    const walletDataEpoch = response.walletDataEpoch;
     const locks = Object.values(response.locks || {}).filter((lock) => lock.networkId === details.networkId);
     if (!locks.length) throw new Error('No vaults are available on this network.');
     const refreshed = await Promise.all(locks.map(async (lock) => {
       const utxos = await fetchAddressUtxos(details.networkId, lock.address);
-      const result = await send({ type: 'pqsb:update-lock-state', lockId: lock.id, confirmedUtxos: utxos });
+      const result = await send({
+        type: 'pqsb:update-lock-state', lockId: lock.id, confirmedUtxos: utxos, walletDataEpoch,
+      });
       if (!result?.ok) throw new Error(result?.error || 'Could not refresh a vault output.');
       return { ...lock, confirmedUtxos: utxos };
     }));
