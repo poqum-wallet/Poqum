@@ -1,7 +1,7 @@
 {
   "name": "pq-wallet-extension",
   "private": true,
-  "version": "1.14.1",
+  "version": "1.15.0",
   "type": "module",
   "scripts": {
     "build:sentry-ui": "esbuild src/sentry-ui-entry.js --bundle --format=esm --platform=browser --target=chrome122,firefox150 --minify --outfile=sentry-ui.js",
