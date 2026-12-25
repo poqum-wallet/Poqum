@@ -22,6 +22,9 @@ function setup(writeHistoryUpdate) {
     confirmationObservationSequence: 0, HISTORY_KEY: 'history', BALANCE_PROVIDER_PREFERENCE_KEY: 'providers',
     chrome: { storage: { session: { get: async () => ({}) }, local: { get: async () => ({ history: {} }) } } },
     sendMessageWithTimeout: async () => ({ ok: true, locks: {} }),
+    sendMessage: async () => ({ ok: true }),
+    fetch: async () => ({ ok: true, json: async () => [] }),
+    balanceProviderBases: [{ mainnet: 'https://example.test/api' }], balanceProviderNames: ['Example'],
     refreshBitcoinPrice: async () => {}, setRefreshIndicator() {}, writeHistoryUpdate,
     beginHistoryObservation: () => ++context.confirmationObservationSequence, reconcileHistoryStorage() {},
     fetchJsonWithTimeout: async () => ({ confirmed: false }),
@@ -75,6 +78,59 @@ test('an older refresh cannot replace a newer refresh on the same network', asyn
   await older;
   assert.equal(context.activity[0].txid, 'newer');
   assert.deepEqual(loads, ['mainnet']);
+});
+
+test('a superseded balance fetch cannot overwrite newer per-lock or snapshot state', async () => {
+  const lock = { id: 'lock', networkId: 'mainnet', address: 'mine' };
+  let savedLock = structuredClone(lock);
+  const balanceWrites = [];
+  const oldStatsStarted = deferred();
+  const releaseOldStats = deferred();
+  let addressStatsCount = 0;
+  const { context, refresh } = setup(async () => []);
+  context.sendMessageWithTimeout = async () => ({ ok: true, locks: { lock: structuredClone(savedLock) } });
+  context.sendMessage = async (message) => {
+    if (message.type === 'pqsb:update-lock-state') {
+      if (message.balance) balanceWrites.push(message.balance.confirmed);
+      savedLock = { ...savedLock, ...(message.balance ? { balance: message.balance } : {}),
+        ...(message.confirmedUtxos ? { confirmedUtxos: message.confirmedUtxos } : {}) };
+    }
+    return { ok: true };
+  };
+  context.fetch = async (url) => {
+    if (url.endsWith('/txs') || url.endsWith('/txs/mempool') || url.endsWith('/utxo')) {
+      return { ok: true, json: async () => [] };
+    }
+    addressStatsCount += 1;
+    if (addressStatsCount === 1) {
+      oldStatsStarted.resolve();
+      const stats = await releaseOldStats.promise;
+      return { ok: true, json: async () => stats };
+    }
+    return { ok: true, json: async () => ({
+      chain_stats: { funded_txo_sum: 200, spent_txo_sum: 0 },
+      mempool_stats: { funded_txo_sum: 0, spent_txo_sum: 0 },
+    }) };
+  };
+  context.persistNetworkState = async (locks, networkId, history) => {
+    const confirmed = Object.values(locks).reduce((sum, item) => sum + Number(item.balance?.confirmed || 0), 0);
+    context.networkSnapshots[networkId] = { confirmed, history };
+  };
+
+  const older = refresh({ networkId: 'mainnet' });
+  await oldStatsStarted.promise;
+  await refresh({ networkId: 'mainnet' });
+  assert.equal(savedLock.balance.confirmed, 200);
+  assert.equal(context.networkSnapshots.mainnet.confirmed, 200);
+
+  releaseOldStats.resolve({
+    chain_stats: { funded_txo_sum: 100, spent_txo_sum: 0 },
+    mempool_stats: { funded_txo_sum: 0, spent_txo_sum: 0 },
+  });
+  await older;
+  assert.deepEqual(balanceWrites, [200]);
+  assert.equal(savedLock.balance.confirmed, 200);
+  assert.equal(context.networkSnapshots.mainnet.confirmed, 200);
 });
 
 function deferred() {

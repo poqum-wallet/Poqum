@@ -1831,6 +1831,10 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
         : 0,
     ]));
     const results = await Promise.allSettled(lockList.map(async (lock) => {
+      const supersededResult = () => ({
+        lock, txs: [], historyError: false, balanceError: false, balanceProviderError: false, superseded: true,
+      });
+      if (!isLatestHistoryRefresh()) return supersededResult();
       const providerIndex = providerIndexes[lock.networkId] || 0;
       const providerName = balanceProviderNames[providerIndex];
       const base = balanceProviderBases[providerIndex]?.[lock.networkId];
@@ -1862,17 +1866,22 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       }
       const confirmed = (stats.chain_stats?.funded_txo_sum || 0) - (stats.chain_stats?.spent_txo_sum || 0);
       const unconfirmed = (stats.mempool_stats?.funded_txo_sum || 0) - (stats.mempool_stats?.spent_txo_sum || 0);
+      if (!isLatestHistoryRefresh()) return supersededResult();
       lock.balance = { confirmed, unconfirmed, checkedAt: new Date().toISOString() };
       const balanceSaved = await sendMessage({ type: 'pqsb:update-lock-state', lockId: lock.id, balance: lock.balance });
       if (!balanceSaved?.ok) throw new Error(balanceSaved?.error || 'Could not save refreshed vault balance.');
+      if (!isLatestHistoryRefresh()) return supersededResult();
       await persistNetworkState(locks, lock.networkId);
+      if (!isLatestHistoryRefresh()) return supersededResult();
       try {
         const utxoResponse = await fetch(`${base}/address/${encodeURIComponent(lock.address)}/utxo`, { cache: 'no-store', signal: refreshController.signal });
         if (utxoResponse.ok) {
           const utxos = await utxoResponse.json();
+          if (!isLatestHistoryRefresh()) return supersededResult();
           lock.confirmedUtxos = Array.isArray(utxos) ? utxos.filter((utxo) => utxo.status?.confirmed && Number.isSafeInteger(utxo.value) && utxo.value > 0) : [];
           const utxosSaved = await sendMessage({ type: 'pqsb:update-lock-state', lockId: lock.id, confirmedUtxos: lock.confirmedUtxos });
           if (!utxosSaved?.ok) throw new Error(utxosSaved?.error || 'Could not save refreshed vault outputs.');
+          if (!isLatestHistoryRefresh()) return supersededResult();
           await persistNetworkState(locks, lock.networkId);
         }
       } catch {
@@ -1889,6 +1898,7 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
         const txs = [...chainTxs, ...mempoolTxs];
       return { lock, txs, historyError, balanceError, balanceProviderError };
     }));
+    if (!isLatestHistoryRefresh()) return false;
     const failedProviderNetworks = new Set();
     results.forEach((result, index) => {
       if (result.status === 'rejected' || result.value.historyError || result.value.balanceProviderError) failedProviderNetworks.add(lockList[index].networkId);
