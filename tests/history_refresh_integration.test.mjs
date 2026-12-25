@@ -42,6 +42,7 @@ function environment(initialHistory) {
       activeNetworkId: 'mainnet', activity: structuredClone(initialHistory), activeTransactionDetails: null,
       refreshGeneration: 0, historyRefreshRequests: new Map(), refreshIndicatorRequestGeneration: 0,
       networkSnapshots: {}, historyStorageRevision: 0, unsavedConfirmations: new Map(), confirmationObservations: new Map(),
+      walletDataEpoch: 'epoch-one',
       HISTORY_KEY: 'history', BALANCE_PROVIDER_PREFERENCE_KEY: 'providers',
       chrome: { storage: { local, session: { get: async () => ({}), set: async () => {} },
         onChanged: { addListener: (listener) => listeners.push(listener) } } },
@@ -50,7 +51,7 @@ function environment(initialHistory) {
       beginHistoryObservation: async () => (await sendMessage({ type: 'pqsb:begin-history-observation' })).revision,
       sendMessageWithTimeout: async () => ({ ok: true, locks: {
         lock: { id: 'lock', networkId: 'mainnet', address: 'mine' },
-      } }),
+      }, walletDataEpoch: 'epoch-one' }),
       fetch: async (url) => {
         let body;
         if (url.endsWith('/txs/mempool')) body = [];
@@ -389,7 +390,7 @@ test('a single owned output can be recovered as a self-transfer without saved re
   }] });
   ui.context.sendMessageWithTimeout = async () => ({ ok: true, locks: {
     a: { id: 'a', networkId: 'mainnet', address: 'mine' }, b: { id: 'b', networkId: 'mainnet', address: 'mine2' },
-  } });
+  }, walletDataEpoch: 'epoch-one' });
   await ui.refreshBalances();
   assert.deepEqual((await env.read()).map((tx) => [tx.direction, tx.amountSats]).sort(), [['received', 900], ['sent', 900]]);
 });
@@ -470,7 +471,7 @@ test('a slow second network does not hold up the selected network history', asyn
   ui.context.sendMessageWithTimeout = async () => ({ ok: true, locks: {
     a: { id: 'a', networkId: 'mainnet', address: 'mine' },
     b: { id: 'b', networkId: 'testnet4', address: 'other' },
-  } });
+  }, walletDataEpoch: 'epoch-one' });
   let release, started;
   const waiting = new Promise((resolve) => { started = resolve; });
   const slow = new Promise((resolve) => { release = () => resolve({ ok: true, json: async () => [] }); });

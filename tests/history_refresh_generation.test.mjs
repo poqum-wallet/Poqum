@@ -19,9 +19,10 @@ function setup(writeHistoryUpdate) {
     activeNetworkId: 'mainnet', activity: [{ txid: 'initial' }],
     refreshGeneration: 0, historyRefreshRequests: new Map(), refreshIndicatorRequestGeneration: 0,
     networkSnapshots: {}, unsavedConfirmations: new Map(), confirmationObservations: new Map(),
+    walletDataEpoch: 'epoch-one',
     confirmationObservationSequence: 0, HISTORY_KEY: 'history', BALANCE_PROVIDER_PREFERENCE_KEY: 'providers',
     chrome: { storage: { session: { get: async () => ({}) }, local: { get: async () => ({ history: {} }) } } },
-    sendMessageWithTimeout: async () => ({ ok: true, locks: {} }),
+    sendMessageWithTimeout: async () => ({ ok: true, locks: {}, walletDataEpoch: 'epoch-one' }),
     sendMessage: async () => ({ ok: true }),
     fetch: async () => ({ ok: true, json: async () => [] }),
     balanceProviderBases: [{ mainnet: 'https://example.test/api' }], balanceProviderNames: ['Example'],
@@ -88,7 +89,7 @@ test('a superseded balance fetch cannot overwrite newer per-lock or snapshot sta
   const releaseOldStats = deferred();
   let addressStatsCount = 0;
   const { context, refresh } = setup(async () => []);
-  context.sendMessageWithTimeout = async () => ({ ok: true, locks: { lock: structuredClone(savedLock) } });
+  context.sendMessageWithTimeout = async () => ({ ok: true, locks: { lock: structuredClone(savedLock) }, walletDataEpoch: 'epoch-one' });
   context.sendMessage = async (message) => {
     if (message.type === 'pqsb:update-lock-state') {
       if (message.balance) balanceWrites.push(message.balance.confirmed);

@@ -44,6 +44,7 @@ test('confirmed history row refreshes vault balances and persists the confirmed 
   let savedHistory;
   let refreshedBalances = false;
   const context = {
+    walletDataEpoch: 'epoch-one',
     historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
     activeNetworkId: 'testnet4',
     apiBases: { testnet4: 'https://explorer.example/api' },
@@ -108,6 +109,7 @@ test('a rebuilt history row retains an in-flight check and receives its result',
   const checks = new Map();
   const timers = [];
   const context = {
+    walletDataEpoch: 'epoch-one',
     historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
     activeNetworkId: 'testnet4',
     historyConfirmationChecks: checks,
@@ -160,6 +162,7 @@ for (const failingOperation of ['get', 'set']) {
     let renders = 0;
     let refreshes = 0;
     const context = {
+      walletDataEpoch: 'epoch-one',
       historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
       unsavedConfirmations: new Map(),
       confirmationKey,
@@ -201,10 +204,11 @@ test('reloading locks keeps an unsaved confirmation over an older snapshot', asy
   assert.ok(start >= 0 && end > start);
   const pending = { txid: 'tx-self', direction: 'received', confirmed: false };
   const context = {
+    walletDataEpoch: 'epoch-one',
     historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
     activeNetworkId: 'mainnet', HISTORY_KEY: 'history', SNAPSHOT_KEY: 'snapshots',
     storageWriteQueue: Promise.resolve(), networkSnapshotRevision: 0, historyStorageRevision: 0,
-    sendMessage: async () => ({ ok: true, locks: {} }),
+    sendMessage: async () => ({ ok: true, locks: {}, walletDataEpoch: 'epoch-one' }),
     chrome: { storage: { local: { get: async () => ({
       history: { mainnet: [pending] },
       snapshots: { mainnet: { history: [pending] } },

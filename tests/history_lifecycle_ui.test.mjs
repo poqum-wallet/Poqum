@@ -14,6 +14,7 @@ for (const failure of ['history', 'snapshot']) {
     };
     let stage, posts = 0;
     const context = {
+      walletDataEpoch: 'epoch-one',
       historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
       ...history, currentSpend: spend, apiBases: { mainnet: 'https://example.test' },
       fetch: async () => { posts++; return { ok: true, text: async () => 'tx' }; },
@@ -47,6 +48,7 @@ test('invalid confirmation responses show retry feedback and clear it after the 
     querySelector: (selector) => selector === '.history-item' ? row : icon,
   };
   const context = {
+    walletDataEpoch: 'epoch-one',
     historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
     ...history, activeNetworkId: 'mainnet', historyConfirmationChecks: new Map(),
     unsavedConfirmations: new Map(), confirmationObservations: new Map(), beginHistoryObservation: async () => 1,
@@ -125,6 +127,7 @@ for (const [storedFee, expectedFee, expectedRevision] of [[{ feeSats: 100, feeRe
     const tx = { txid: 'tx', networkId: 'mainnet', direction: 'received', confirmed: true,
       blockHeight: 900, blockTime: 123, feeSats: 100, feeRevision: 1, metadataRevision: 1 };
     const context = {
+      walletDataEpoch: 'epoch-one',
       ...history, activeNetworkId: 'mainnet', activeTransactionDetails: null, activity: [tx],
       historyStorageRevision: 0, HISTORY_KEY: 'history', unsavedConfirmations: new Map(), confirmationObservations: new Map(),
       historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
@@ -164,6 +167,7 @@ test('a failed tip request preserves the known confirmation count for the same b
   let saved;
   const dialog = { open: true, classList: { add() {} } };
   const context = {
+    walletDataEpoch: 'epoch-one',
     historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
     ...history, activeTransactionDetails: null, activeNetworkId: 'mainnet', activity: [tx],
     unsavedConfirmations: new Map(), confirmationObservations: new Map(),

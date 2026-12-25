@@ -8,7 +8,7 @@ import { createNetworkSnapshotStore } from '../src/network-snapshot-storage.js';
 const source = await readFile(new URL('../src/worker.js', import.meta.url), 'utf8');
 const eraseStart = source.indexOf('async function eraseWallet(');
 const eraseEnd = source.indexOf('\nasync function getOnboardingPhrase(', eraseStart);
-const guardStart = source.indexOf('function runHistoryOperation(');
+const guardStart = source.indexOf('async function runWalletDataOperation(');
 const guardEnd = source.indexOf('\n\nconst pendingDappMaps', guardStart);
 assert.ok(eraseStart >= 0 && eraseEnd > eraseStart);
 assert.ok(guardStart >= 0 && guardEnd > guardStart);
@@ -39,9 +39,19 @@ function memoryStorage(beforeSet = async () => {}) {
 }
 
 function workerWithHistory(updateHistory, updateNetworkSnapshot, storage, { failConnectionDrain = false } = {}) {
+  const epoch = { value: 'epoch-before-erase', sequence: 0 };
+  const walletDataEpoch = {
+    get: async () => epoch.value,
+    advance: async () => {
+      epoch.sequence += 1;
+      epoch.value = `epoch-after-erase-${epoch.sequence}`;
+      return epoch.value;
+    },
+  };
   const context = {
     updateHistory,
     updateNetworkSnapshot,
+    walletDataEpoch,
     updateDappConnections: async () => {
       if (failConnectionDrain) throw new Error('Connection storage unavailable');
     },
@@ -58,6 +68,7 @@ function workerWithHistory(updateHistory, updateNetworkSnapshot, storage, { fail
   return vm.runInNewContext(`
     let updateHistory = globalThis.updateHistory;
     let updateNetworkSnapshot = globalThis.updateNetworkSnapshot;
+    let walletDataEpoch = globalThis.walletDataEpoch;
     let updateDappConnections = globalThis.updateDappConnections;
     let pendingDappWriteQueue = globalThis.pendingDappWriteQueue;
     let pendingDappMaps = globalThis.pendingDappMaps;
@@ -74,7 +85,7 @@ function workerWithHistory(updateHistory, updateNetworkSnapshot, storage, { fail
     const chrome = globalThis.chrome; const updatePendingDappBadge = globalThis.updatePendingDappBadge;
     ${source.slice(guardStart, guardEnd)}
     ${source.slice(eraseStart, eraseEnd)}
-    ({ eraseWallet, runHistoryOperation, isErasing: () => walletErasing });
+    ({ eraseWallet, runWalletDataOperation, getEpoch: () => walletDataEpoch.get(), isErasing: () => walletErasing });
   `, context);
 }
 
@@ -96,20 +107,38 @@ test('wallet erase drains history operations, rejects new ones, removes their ke
 
   const erasing = worker.eraseWallet();
   assert.equal(worker.isErasing(), true);
-  await assert.rejects(worker.runHistoryOperation(() => updateHistory.withRevalidation({ networkId: 'mainnet' })), /being erased/);
-  await assert.rejects(worker.runHistoryOperation(() => updateHistory.beginObservation()), /being erased/);
+  await assert.rejects(worker.runWalletDataOperation({ walletDataEpoch: 'epoch-before-erase' },
+    () => updateHistory.withRevalidation({ networkId: 'mainnet' })), /being erased/);
+  await assert.rejects(worker.runWalletDataOperation({ walletDataEpoch: 'epoch-before-erase' },
+    () => updateHistory.beginObservation()), /being erased/);
   await assert.rejects(updateHistory.beginObservation(), /paused/);
 
   releaseSet.resolve();
   await inFlight;
   await erasing;
   assert.equal(worker.isErasing(), false);
+  const newEpoch = await worker.getEpoch();
+  assert.notEqual(newEpoch, 'epoch-before-erase');
   assert.equal(storage.data['pq-wallet-transaction-history-v1'], undefined);
   assert.equal(storage.data['pq-wallet-transaction-history-v1-observation-sequence'], undefined);
   assert.equal(storage.removals.length, 1);
 
+  await assert.rejects(worker.runWalletDataOperation({ walletDataEpoch: 'epoch-before-erase' },
+    () => updateHistory.beginObservation()), /wallet changed/);
+  await assert.rejects(worker.runWalletDataOperation({ walletDataEpoch: 'epoch-before-erase' },
+    () => updateNetworkSnapshot('mainnet', { confirmed: 500 })), /wallet changed/);
+  assert.equal(storage.data['pq-wallet-transaction-history-v1-observation-sequence'], undefined);
+  assert.equal(storage.data.snapshots, undefined);
+
   await updateHistory({ networkId: 'mainnet', entries: [{ txid: 'new-wallet', direction: 'received' }] });
   assert.equal(storage.data['pq-wallet-transaction-history-v1'].mainnet[0].txid, 'new-wallet');
+  await assert.rejects(worker.runWalletDataOperation({ walletDataEpoch: 'epoch-before-erase' },
+    () => updateHistory.withRevalidation({ networkId: 'mainnet', entries: [{ txid: 'stale', direction: 'received' }] })), /wallet changed/);
+  await worker.runWalletDataOperation({ walletDataEpoch: newEpoch },
+    () => updateHistory.withRevalidation({ networkId: 'mainnet', entries: [{ txid: 'current', direction: 'received' }] }));
+  const survivingTxids = storage.data['pq-wallet-transaction-history-v1'].mainnet.map((entry) => entry.txid);
+  assert.ok(survivingTxids.includes('current'));
+  assert.ok(!survivingTxids.includes('stale'));
 });
 
 test('history writes resume when wallet erasure fails before storage removal', async () => {

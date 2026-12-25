@@ -134,6 +134,7 @@ const historyObservationScopes = createHistoryObservationScopes(confirmationObse
   return stored[HISTORY_KEY]?.[networkId] ?? stored[SNAPSHOT_KEY]?.[networkId]?.history ?? [];
 });
 let networkSnapshots = {};
+let walletDataEpoch = null;
 let storageWriteQueue = Promise.resolve();
 let networkSnapshotRevision = 0;
 let historyStorageRevision = 0;
@@ -337,13 +338,17 @@ function showSecurity(mode) {
 }
 
 function sendMessage(message) { return chrome.runtime.sendMessage(message); }
-async function beginHistoryObservation() {
-  const result = await sendMessage({ type: 'pqsb:begin-history-observation' });
-  if (!result?.ok || !Number.isSafeInteger(result.revision)) throw new Error('Could not start history observation.');
+async function beginHistoryObservation(walletEpoch = walletDataEpoch) {
+  if (typeof walletEpoch !== 'string') throw new Error('Wallet data is not ready. Reload Poqum and try again.');
+  const result = await sendMessage({ type: 'pqsb:begin-history-observation', walletDataEpoch: walletEpoch });
+  if (!result?.ok || !Number.isSafeInteger(result.revision) || result.walletDataEpoch !== walletEpoch) {
+    throw new Error(result?.error || 'Could not start history observation.');
+  }
   return result.revision;
 }
 
-async function writeHistoryUpdate(networkId, update, { onRevalidationCandidates } = {}) {
+async function writeHistoryUpdate(networkId, update, { onRevalidationCandidates, walletEpoch = walletDataEpoch } = {}) {
+  if (typeof walletEpoch !== 'string') throw new Error('Wallet data is not ready. Reload Poqum and try again.');
   const stamp = (tx) => {
     const observation = confirmationObservations.get(confirmationKey(networkId, tx.txid));
     if (!observation) return tx;
@@ -355,7 +360,7 @@ async function writeHistoryUpdate(networkId, update, { onRevalidationCandidates 
   const stamped = update.patch
     ? { patch: { ...update.patch, changes: stamp({ ...update.patch.changes, txid: update.patch.txid }) } }
     : { ...update, entries: (update.entries || []).map(stamp) };
-  const result = await sendMessage({ type: 'pqsb:update-history', networkId, ...stamped });
+  const result = await sendMessage({ type: 'pqsb:update-history', networkId, ...stamped, walletDataEpoch: walletEpoch });
   if (!result?.ok || !Array.isArray(result.history)) throw new Error(result?.error || 'Could not save transaction history.');
   reconcileStoredConfirmations(result.history, networkId, unsavedConfirmations, confirmationObservations);
   onRevalidationCandidates?.(Array.isArray(result.revalidationCandidates) ? result.revalidationCandidates : []);
@@ -1245,7 +1250,7 @@ function countsTowardTotalBalance(lock) {
   return !lock.spentBy && !lock.lock?.spent_by && !lock.spendCommitment;
 }
 
-function persistNetworkState(locks, networkId, history = undefined) {
+function persistNetworkState(locks, networkId, history = undefined, walletEpoch = walletDataEpoch) {
   const networkLocks = Object.values(locks).filter((lock) => lock.networkId === networkId && countsTowardTotalBalance(lock));
   const confirmed = networkLocks.reduce((sum, lock) => sum + Number(lock.balance?.confirmed || 0), 0);
   const unconfirmed = networkLocks.reduce((sum, lock) => sum + Number(lock.balance?.unconfirmed || 0), 0);
@@ -1259,13 +1264,14 @@ function persistNetworkState(locks, networkId, history = undefined) {
     checkedAt,
     ...(Array.isArray(history) ? { history: history.slice(0, 10) } : {}),
   };
-  return queueNetworkSnapshotsWrite(networkId);
+  return queueNetworkSnapshotsWrite(networkId, walletEpoch);
 }
 
-function queueNetworkSnapshotsWrite(networkId) {
+function queueNetworkSnapshotsWrite(networkId, walletEpoch = walletDataEpoch) {
+  if (typeof walletEpoch !== 'string') return Promise.reject(new Error('Wallet data is not ready. Reload Poqum and try again.'));
   networkSnapshotRevision++;
   const snapshot = structuredClone(networkSnapshots[networkId] || {});
-  const write = sendMessage({ type: 'pqsb:update-network-snapshot', networkId, snapshot }).then((result) => {
+  const write = sendMessage({ type: 'pqsb:update-network-snapshot', networkId, snapshot, walletDataEpoch: walletEpoch }).then((result) => {
     if (!result?.ok) throw new Error(result?.error || 'Could not save the network snapshot.');
   });
   storageWriteQueue = Promise.all([storageWriteQueue.catch(() => {}), write]).then(() => undefined).catch(() => {});
@@ -1557,10 +1563,11 @@ async function checkTransactionConfirmation(tx) {
   };
   updateLive(checking);
   const networkId = tx.networkId || activeNetworkId;
+  const operationWalletEpoch = walletDataEpoch;
   const finishObservation = historyObservationScopes.begin(networkId);
   let feedback;
   try {
-    const observedAt = await beginHistoryObservation();
+    const observedAt = await beginHistoryObservation(operationWalletEpoch);
     const status = await fetchJsonWithTimeout(
       `${apiBases[networkId]}/tx/${encodeURIComponent(tx.txid)}/status`,
       8_000,
@@ -1579,14 +1586,14 @@ async function checkTransactionConfirmation(tx) {
       try {
         await writeHistoryUpdate(networkId, { patch: {
           txid: tx.txid, changes: { confirmed: tx.confirmed, blockHeight: tx.blockHeight, blockTime: tx.blockTime },
-        } });
+        } }, { walletEpoch: operationWalletEpoch });
       } catch {
         // The network confirmation remains valid if local persistence fails.
       }
       if (activeNetworkId === networkId) activity = applyUnsavedConfirmations(activity, networkId, unsavedConfirmations, confirmationObservations);
       historyConfirmationChecks.delete(id);
       renderHistory();
-      void refreshBalances({ networkId, networkOnly: true });
+      void refreshBalances({ networkId, networkOnly: true, walletEpoch: operationWalletEpoch });
       return;
     }
     feedback = { phase: 'waiting', message: 'Still unconfirmed · checked just now' };
@@ -1634,9 +1641,10 @@ async function showTransactionDetails(tx) {
     dialog.classList.add('is-visible');
   }
   const networkId = tx.networkId || activeNetworkId;
+  const operationWalletEpoch = walletDataEpoch;
   const finishObservation = historyObservationScopes.begin(networkId);
   try {
-    const observedAt = await beginHistoryObservation();
+    const observedAt = await beginHistoryObservation(operationWalletEpoch);
     const details = await fetchJsonWithTimeout(
       `${apiBases[networkId]}/tx/${encodeURIComponent(tx.txid)}`,
       8_000,
@@ -1674,7 +1682,7 @@ async function showTransactionDetails(tx) {
         confirmed: tx.confirmed, blockHeight: tx.blockHeight, blockTime: tx.blockTime,
         feeSats: tx.feeSats, feeRevision: tx.feeRevision, metadataRevision: tx.metadataRevision, confirmations: tx.confirmations,
       },
-    } });
+    } }, { walletEpoch: operationWalletEpoch });
     renderHistory();
   } catch {
     // Keep the transaction sheet usable with cached history when details are unavailable.
@@ -1756,7 +1764,7 @@ function renderVaults() {
   renderBalance();
 }
 
-async function loadLocks({ isCurrent = () => true } = {}) {
+async function loadLocks({ isCurrent = () => true, walletEpoch = null } = {}) {
   let pendingWrites;
   do {
     pendingWrites = storageWriteQueue;
@@ -1765,7 +1773,7 @@ async function loadLocks({ isCurrent = () => true } = {}) {
   const snapshotRevision = networkSnapshotRevision;
   let historyRevision = historyStorageRevision;
   const [lockResult, initialStored] = await Promise.all([
-    sendMessage({ type: 'pqsb:get-locks' }),
+    sendMessage({ type: 'pqsb:get-locks', ...(typeof walletEpoch === 'string' ? { walletDataEpoch: walletEpoch } : {}) }),
     chrome.storage.local.get([HISTORY_KEY, SNAPSHOT_KEY]),
   ]);
   let stored = initialStored;
@@ -1776,6 +1784,11 @@ async function loadLocks({ isCurrent = () => true } = {}) {
   }
   if (!isCurrent()) return allLocks;
   if (!lockResult?.ok) throw new Error(lockResult?.error || 'Could not unlock vault records.');
+  if (typeof lockResult.walletDataEpoch !== 'string'
+    || (typeof walletEpoch === 'string' && lockResult.walletDataEpoch !== walletEpoch)) {
+    throw new Error('The wallet changed while loading. Reload Poqum and try again.');
+  }
+  walletDataEpoch = lockResult.walletDataEpoch;
   const saved = lockResult.locks && typeof lockResult.locks === 'object' && !Array.isArray(lockResult.locks) ? lockResult.locks : {};
   allLocks = Object.values(saved).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   if (snapshotRevision === networkSnapshotRevision) {
@@ -1792,8 +1805,10 @@ async function loadLocks({ isCurrent = () => true } = {}) {
   return allLocks;
 }
 
-async function refreshBalances({ networkId = activeNetworkId, networkOnly = false, showChecking = true } = {}) {
+async function refreshBalances({ networkId = activeNetworkId, networkOnly = false, showChecking = true,
+  walletEpoch = walletDataEpoch } = {}) {
   const historyNetworkId = networkId;
+  const refreshWalletEpoch = walletEpoch;
   const finishObservation = historyObservationScopes.begin(historyNetworkId);
   const requestId = ++refreshGeneration;
   historyRefreshRequests.set(historyNetworkId, requestId);
@@ -1804,13 +1819,15 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
   if (indicatorRequestId !== null) setRefreshIndicator('refreshing', { showChecking });
   void refreshBitcoinPrice();
   try {
-    const refreshObservation = await beginHistoryObservation();
+    const refreshObservation = await beginHistoryObservation(refreshWalletEpoch);
     const lockResult = await sendMessageWithTimeout(
-      { type: 'pqsb:get-locks' },
+      { type: 'pqsb:get-locks', walletDataEpoch: refreshWalletEpoch },
       20_000,
       'Refresh timed out.',
     );
-    if (!lockResult?.ok) throw new Error(lockResult?.error || 'Could not unlock vault records.');
+    if (!lockResult?.ok || lockResult.walletDataEpoch !== refreshWalletEpoch) {
+      throw new Error(lockResult?.error || 'The wallet changed during refresh. Reload Poqum and try again.');
+    }
     const locks = lockResult.locks && typeof lockResult.locks === 'object' ? lockResult.locks : {};
     const allRefreshLocks = Object.values(locks);
     if (!networkOnly) {
@@ -1868,10 +1885,11 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       const unconfirmed = (stats.mempool_stats?.funded_txo_sum || 0) - (stats.mempool_stats?.spent_txo_sum || 0);
       if (!isLatestHistoryRefresh()) return supersededResult();
       lock.balance = { confirmed, unconfirmed, checkedAt: new Date().toISOString() };
-      const balanceSaved = await sendMessage({ type: 'pqsb:update-lock-state', lockId: lock.id, balance: lock.balance });
+      const balanceSaved = await sendMessage({ type: 'pqsb:update-lock-state', lockId: lock.id, balance: lock.balance,
+        walletDataEpoch: refreshWalletEpoch });
       if (!balanceSaved?.ok) throw new Error(balanceSaved?.error || 'Could not save refreshed vault balance.');
       if (!isLatestHistoryRefresh()) return supersededResult();
-      await persistNetworkState(locks, lock.networkId);
+      await persistNetworkState(locks, lock.networkId, undefined, refreshWalletEpoch);
       if (!isLatestHistoryRefresh()) return supersededResult();
       try {
         const utxoResponse = await fetch(`${base}/address/${encodeURIComponent(lock.address)}/utxo`, { cache: 'no-store', signal: refreshController.signal });
@@ -1879,10 +1897,11 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
           const utxos = await utxoResponse.json();
           if (!isLatestHistoryRefresh()) return supersededResult();
           lock.confirmedUtxos = Array.isArray(utxos) ? utxos.filter((utxo) => utxo.status?.confirmed && Number.isSafeInteger(utxo.value) && utxo.value > 0) : [];
-          const utxosSaved = await sendMessage({ type: 'pqsb:update-lock-state', lockId: lock.id, confirmedUtxos: lock.confirmedUtxos });
+          const utxosSaved = await sendMessage({ type: 'pqsb:update-lock-state', lockId: lock.id,
+            confirmedUtxos: lock.confirmedUtxos, walletDataEpoch: refreshWalletEpoch });
           if (!utxosSaved?.ok) throw new Error(utxosSaved?.error || 'Could not save refreshed vault outputs.');
           if (!isLatestHistoryRefresh()) return supersededResult();
-          await persistNetworkState(locks, lock.networkId);
+          await persistNetworkState(locks, lock.networkId, undefined, refreshWalletEpoch);
         }
       } catch {
         // A UTXO lookup failure must not discard a successfully refreshed balance.
@@ -2030,10 +2049,10 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       let updated = await writeHistoryUpdate(historyNetworkId, {
         entries: nextHistory, base: Array.isArray(storedHistory) ? storedHistory : [], refreshRevision: refreshObservation,
         refreshComplete: networkLocks.length > 0 && selectedNetworkFailures === 0,
-      }, { onRevalidationCandidates: (rows) => { candidates = rows; } });
+      }, { onRevalidationCandidates: (rows) => { candidates = rows; }, walletEpoch: refreshWalletEpoch });
       if (!isLatestHistoryRefresh()) return false;
       for (let offset = 0; offset < candidates.length && !refreshController.signal.aborted; offset += 10) {
-        const revision = await beginHistoryObservation();
+        const revision = await beginHistoryObservation(refreshWalletEpoch);
         const checks = await Promise.allSettled(candidates.slice(offset, offset + 10).map(async (tx) => {
           const status = await fetchJsonWithTimeout(
             `${apiBases[historyNetworkId]}/tx/${encodeURIComponent(tx.txid)}/status`,
@@ -2048,7 +2067,8 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
         }));
         const entries = checks.filter((check) => check.status === 'fulfilled' && check.value).map((check) => check.value);
         if (entries.length && isLatestHistoryRefresh()) {
-          updated = await writeHistoryUpdate(historyNetworkId, { entries, refreshRevision: revision, refreshComplete: false });
+          updated = await writeHistoryUpdate(historyNetworkId,
+            { entries, refreshRevision: revision, refreshComplete: false }, { walletEpoch: refreshWalletEpoch });
         }
       }
       if (!isLatestHistoryRefresh()) return false;
@@ -2067,9 +2087,11 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       }
       if (activeNetworkId === historyNetworkId) activity = refreshedHistory;
     }
-    if (!refreshController.signal.aborted) await reconcileDappBroadcasts(lockList, refreshController.signal).catch(() => {});
+    if (!refreshController.signal.aborted) {
+      await reconcileDappBroadcasts(lockList, refreshController.signal, refreshWalletEpoch).catch(() => {});
+    }
     if (!isLatestHistoryRefresh()) return false;
-    await persistNetworkState(locks, historyNetworkId, refreshedHistory ?? undefined);
+    await persistNetworkState(locks, historyNetworkId, refreshedHistory ?? undefined, refreshWalletEpoch);
     for (const tx of refreshedHistory || []) {
       const key = confirmationKey(historyNetworkId, tx.txid);
       const marker = savedConfirmationMarkers?.get(key);
@@ -2078,7 +2100,7 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
         && unsavedConfirmations.get(key) === marker) unsavedConfirmations.delete(key);
     }
     if (activeNetworkId === historyNetworkId && isLatestHistoryRefresh()) {
-      await loadLocks({ isCurrent: () => activeNetworkId === historyNetworkId && isLatestHistoryRefresh() });
+      await loadLocks({ isCurrent: () => activeNetworkId === historyNetworkId && isLatestHistoryRefresh(), walletEpoch: refreshWalletEpoch });
     }
     if (settingsDrawer.classList.contains('is-open') && !byId('drawer-addresses').hidden) renderDrawerAddresses();
     if (indicatorRequestId === refreshIndicatorRequestGeneration && activeNetworkId === historyNetworkId) {
@@ -2092,7 +2114,8 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       setRefreshIndicator('failed');
     }
     if (isLatestHistoryRefresh() && activeNetworkId === historyNetworkId) {
-      await loadLocks({ isCurrent: () => isLatestHistoryRefresh() && activeNetworkId === historyNetworkId }).catch(() => {});
+      await loadLocks({ isCurrent: () => isLatestHistoryRefresh() && activeNetworkId === historyNetworkId,
+        walletEpoch: refreshWalletEpoch }).catch(() => {});
     }
     return false;
   } finally {
@@ -2101,7 +2124,7 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
   }
 }
 
-async function reconcileDappBroadcasts(locks, signal = null) {
+async function reconcileDappBroadcasts(locks, signal = null, walletEpoch = walletDataEpoch) {
   const commitments = new Map();
   for (const lock of locks) {
     const commitment = lock.spendCommitment;
@@ -2123,7 +2146,7 @@ async function reconcileDappBroadcasts(locks, signal = null) {
       ? commitment.lockIds
       : locks.filter((lock) => lock.spendCommitment?.txid === commitment.txid).map((lock) => lock.id);
     const checkedAt = Date.now();
-    await sendMessage({ type: 'pqsb:mark-broadcast', lockIds, txid: commitment.txid, checkedAt });
+    await sendMessage({ type: 'pqsb:mark-broadcast', lockIds, txid: commitment.txid, checkedAt, walletDataEpoch: walletEpoch });
     const status = await fetchJsonWithTimeout(
       `${apiBases[networkId]}/tx/${encodeURIComponent(commitment.txid)}/status`,
       7_000,
@@ -2140,6 +2163,7 @@ async function reconcileDappBroadcasts(locks, signal = null) {
       checkedAt,
       blockHeight: Number(status.block_height || 0),
       blockTime: Number(status.block_time || 0),
+      walletDataEpoch: walletEpoch,
     });
   }));
 }
@@ -3523,6 +3547,7 @@ async function returnDappSignedSpend(spend) {
 
 async function submitSignedSpend(spend) {
   if (!spend?.signedTx || currentSpend !== spend) return;
+  const operationWalletEpoch = walletDataEpoch;
   const button = byId('retry-submit');
   const originalContent = button.innerHTML;
   spend.submissionFailed = false;
@@ -3568,6 +3593,7 @@ async function submitSignedSpend(spend) {
       type: 'pqsb:mark-broadcast',
       lockIds: spend.inputs.map((input) => input.lock.id),
       txid: submittedTxid,
+      walletDataEpoch: operationWalletEpoch,
       ...(typeof spend.submissionStatus?.confirmed === 'boolean' ? {
         confirmed: spend.submissionStatus.confirmed,
         blockHeight: Number(spend.submissionStatus.block_height || 0),
@@ -3599,13 +3625,13 @@ async function submitSignedSpend(spend) {
     if (sentHistoryItem) {
       try {
         const entries = [sentHistoryItem, ...(receivedHistoryItem ? [receivedHistoryItem] : [])];
-        const history = await writeHistoryUpdate(spend.lock.networkId, { entries });
+        const history = await writeHistoryUpdate(spend.lock.networkId, { entries }, { walletEpoch: operationWalletEpoch });
         if (activeNetworkId === spend.lock.networkId) {
           activity = applyUnsavedConfirmations(history, spend.lock.networkId, unsavedConfirmations, confirmationObservations);
           renderHistory();
         }
         networkSnapshots[spend.lock.networkId] = { ...networkSnapshots[spend.lock.networkId], history };
-        await queueNetworkSnapshotsWrite(spend.lock.networkId);
+        await queueNetworkSnapshotsWrite(spend.lock.networkId, operationWalletEpoch);
       } catch {
         // The network already accepted the transaction. A later refresh can recover its history.
       }
@@ -3618,7 +3644,7 @@ async function submitSignedSpend(spend) {
     setSendStatus(spend.submissionStatus?.confirmed === true
       ? 'Transaction confirmed by the network.'
       : 'Submitted to Mempool.space. Submission is not confirmation.', true);
-    await refreshBalances();
+    await refreshBalances({ walletEpoch: operationWalletEpoch });
   } catch (error) {
     if (currentSpend !== spend) return;
     spend.submissionFailed = true;

@@ -27,11 +27,12 @@ test('a delayed lock reload rereads history when other windows update it', async
   const context = {
     historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
     activeNetworkId: 'mainnet', HISTORY_KEY: 'history', SNAPSHOT_KEY: 'snapshots',
+    walletDataEpoch: 'epoch-one',
     storageWriteQueue: Promise.resolve(), networkSnapshotRevision: 0, historyStorageRevision: 0,
     networkSnapshots: {}, unsavedConfirmations: new Map(), confirmationObservations: new Map(),
     applyUnsavedConfirmations, reconcileStoredConfirmations, compareHistoryActivity: () => 0,
     renderHistory() {}, renderVaults() {}, activeTransactionDetails: null,
-    sendMessage: () => new Promise((resolve) => { releaseLocks = () => resolve({ ok: true, locks: {} }); }),
+    sendMessage: () => new Promise((resolve) => { releaseLocks = () => resolve({ ok: true, locks: {}, walletDataEpoch: 'epoch-one' }); }),
     chrome: { storage: {
       onChanged: { addListener: (fn) => { listener = fn; } },
       local: { get: () => {
@@ -69,7 +70,7 @@ test('snapshot writes capture one network payload for the worker queue', async (
   const writes = [];
   const original = { mainnet: { history: [{ txid: 'tx-1', confirmed: true }] } };
   const context = {
-    networkSnapshots: original, networkSnapshotRevision: 0, SNAPSHOT_KEY: 'snapshots',
+    networkSnapshots: original, networkSnapshotRevision: 0, SNAPSHOT_KEY: 'snapshots', walletDataEpoch: 'epoch-one',
     storageWriteQueue: Promise.resolve(),
     structuredClone,
     sendMessage: async (message) => { writes.push(message); return { ok: true }; },
@@ -90,7 +91,7 @@ test('snapshot tracking absorbs failures while the caller still receives the sav
   const end = source.indexOf('\nfunction renderBalance(', start);
   assert.ok(start >= 0 && end > start);
   const context = {
-    networkSnapshots: { mainnet: { confirmed: 10 } }, networkSnapshotRevision: 0,
+    networkSnapshots: { mainnet: { confirmed: 10 } }, networkSnapshotRevision: 0, walletDataEpoch: 'epoch-one',
     storageWriteQueue: Promise.resolve(), structuredClone,
     sendMessage: async () => ({ ok: false, error: 'Snapshot save failed.' }),
   };
@@ -110,9 +111,10 @@ test('a late lock reload cannot replace a newer snapshot', async () => {
   const context = {
     historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
     activeNetworkId: 'mainnet', HISTORY_KEY: 'history', SNAPSHOT_KEY: 'snapshots',
+    walletDataEpoch: 'epoch-one',
     storageWriteQueue: Promise.resolve(), networkSnapshotRevision: 0, historyStorageRevision: 0,
     networkSnapshots: {}, unsavedConfirmations: new Map(), confirmationObservations: new Map(), applyUnsavedConfirmations,
-    sendMessage: async () => ({ ok: true, locks: {} }),
+    sendMessage: async () => ({ ok: true, locks: {}, walletDataEpoch: 'epoch-one' }),
     chrome: { storage: { local: { get: () => {
       readStarted();
       return new Promise((resolve) => { release = resolve; });
@@ -136,9 +138,10 @@ test('reloading prefers saved history over an older snapshot, including an empty
   const context = {
     historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
     activeNetworkId: 'mainnet', HISTORY_KEY: 'history', SNAPSHOT_KEY: 'snapshots',
+    walletDataEpoch: 'epoch-one',
     storageWriteQueue: Promise.resolve(), networkSnapshotRevision: 0, historyStorageRevision: 0, networkSnapshots: {},
     unsavedConfirmations: new Map(), confirmationObservations: new Map(), applyUnsavedConfirmations,
-    sendMessage: async () => ({ ok: true, locks: {} }),
+    sendMessage: async () => ({ ok: true, locks: {}, walletDataEpoch: 'epoch-one' }),
     chrome: { storage: { local: { get: async () => ({
       history: { mainnet: history },
       snapshots: { mainnet: { history: [{ txid: 'tx', confirmed: false }] } },
@@ -166,6 +169,7 @@ test('details retain the newest confirmation when a later read fails to save', a
   const tipStarted = new Promise((resolve) => { tipRequested = resolve; });
   const rendered = [];
   const context = {
+    walletDataEpoch: 'epoch-one',
     historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
     activeNetworkId: 'mainnet', activeTransactionDetails: null, confirmationObservationSequence: 1,
     unsavedConfirmations: confirmations, confirmationObservations: new Map(), applyUnsavedConfirmations,
@@ -203,6 +207,7 @@ test('a delayed pending details response does not reverse a newer confirmation',
   const confirmations = new Map();
   let release;
   const context = {
+    walletDataEpoch: 'epoch-one',
     historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
     activeNetworkId: 'mainnet', activeTransactionDetails: null, confirmationObservationSequence: 0,
     unsavedConfirmations: confirmations, confirmationObservations: new Map(), applyUnsavedConfirmations,
@@ -241,6 +246,7 @@ test('a late clock check cannot mutate the open details after its newer status w
   let release;
   const rendered = [];
   const context = {
+    walletDataEpoch: 'epoch-one',
     historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
     activeNetworkId: 'mainnet', activeTransactionDetails: null, confirmationObservationSequence: 0,
     unsavedConfirmations: unsaved, confirmationObservations: observations, recordConfirmationObservation,
@@ -281,6 +287,7 @@ test('opening details accepts a newer pending status after a saved confirmation'
   unsaved.clear();
   let saved;
   const context = {
+    walletDataEpoch: 'epoch-one',
     historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
     activeNetworkId: 'mainnet', activeTransactionDetails: null, confirmationObservationSequence: 1,
     unsavedConfirmations: unsaved, confirmationObservations: observations, recordConfirmationObservation,
@@ -317,6 +324,7 @@ test('a late popup write adopts the newer side-panel status returned by the work
   const newer = await worker.beginObservation();
   function surface() {
     const context = {
+      walletDataEpoch: 'epoch-one',
       historyObservationScopes: { begin: () => async () => {}, invalidate: async () => {} },
       confirmationObservations: new Map(), unsavedConfirmations: new Map(),
       confirmationKey, reconcileStoredConfirmations,
