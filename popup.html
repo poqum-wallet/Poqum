@@ -284,6 +284,17 @@
       </div>
     </section>
 
+    <div id="currency-sheet" class="network-sheet currency-sheet" hidden>
+      <button id="currency-backdrop" class="network-sheet-backdrop" type="button" tabindex="-1" aria-label="Close currency selection"></button>
+      <section class="currency-panel" role="dialog" aria-modal="true" aria-labelledby="currency-title">
+        <div class="currency-handle" aria-hidden="true"></div>
+        <header class="currency-header"><div><h2 id="currency-title">Currency</h2><p>Used for the ≈ values on Home</p></div>
+          <button id="currency-close" class="currency-close" type="button" aria-label="Close currency selection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+        </header>
+        <div class="currency-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="currency-search" type="search" placeholder="Search currency" aria-label="Search currency" autocomplete="off"></div>
+        <div id="currency-options" class="currency-options" role="radiogroup" aria-label="Currency"></div>
+      </section>
+    </div>
     <main id="home">
       <section id="balance-card" class="balance-card" aria-labelledby="balance-title">
         <div class="balance-top">
@@ -292,7 +303,10 @@
         </div>
         <div class="balance-amount">
           <h1 id="balance-title"><span id="total-balance">0.00000000</span><button id="coin-unit" class="balance-unit-toggle" type="button" aria-label="Show balance in satoshis">tBTC</button></h1>
-          <span id="total-balance-usd" class="balance-fiat" aria-live="polite"></span>
+          <div class="balance-fiat">
+            <span id="total-balance-usd" aria-live="polite"></span>
+            <button id="currency-open" class="currency-open" type="button" aria-haspopup="dialog" aria-expanded="false">USD</button>
+          </div>
         </div>
         <div class="balance-actions">
           <button id="send-open" class="balance-action" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg><span>Send</span></button>

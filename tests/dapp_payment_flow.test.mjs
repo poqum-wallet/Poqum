@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 import { supportsMultiVaultSpend } from '../src/pqsb-spend-compatibility.js';
+import { createFiatPriceCache } from '../src/fiat-price-cache.js';
 
 const paymentSource = (await readFile(new URL('../dapp-payment.js', import.meta.url), 'utf8'))
   .replace(/^import .*;\n/gm, '');
@@ -46,8 +47,13 @@ test('opening payment review checks the fee without renewing the session or crea
           return Promise.resolve({ ok: true, origin: 'https://dapp.example', amountSats: 1000, address: lock.address, networkId: 'testnet4' });
         }
         if (message.type === 'pqsb:wallet-state') return Promise.resolve({ ok: true, initialized: true, unlocked: true });
-        if (message.type === 'pqsb:get-locks') return Promise.resolve({ ok: true, locks: { [lock.id]: lock } });
-        if (message.type === 'pqsb:update-lock-state') return Promise.resolve({ ok: true });
+        if (message.type === 'pqsb:get-locks') return Promise.resolve({
+          ok: true, locks: { [lock.id]: lock }, walletDataEpoch: 'wallet-epoch-one',
+        });
+        if (message.type === 'pqsb:update-lock-state') {
+          assert.equal(message.walletDataEpoch, 'wallet-epoch-one');
+          return Promise.resolve({ ok: true });
+        }
         throw new Error(`Unexpected wallet request: ${message.type}`);
       },
     },
@@ -68,6 +74,7 @@ test('opening payment review checks the fee without renewing the session or crea
   };
 
   vm.runInNewContext(paymentSource, {
+    createFiatPriceCache,
     AbortController,
     URL,
     URLSearchParams,
@@ -93,6 +100,7 @@ test('opening payment review checks the fee without renewing the session or crea
 
   assert.equal(getNode('network-fee').textContent, '1,000 sats');
   assert.equal(sentMessages.some(({ type }) => type === 'pqsb:touch-wallet-session'), false);
+  assert.equal(sentMessages.filter(({ type }) => type === 'pqsb:update-lock-state').length, 1);
   assert.equal(sentMessages.some(({ type }) => type === 'pqsb:create-lock'), false);
   assert.equal(sentMessages.some(({ type }) => type === 'pqsb:build-spend'), false);
   assert.equal(getNode('approve-button').disabled, false);

@@ -11,6 +11,9 @@ import { DERIVATION_VERSION, deriveVaultEntropy, keyringFormat, normalizeRecover
 import { applyWalletDisplayMode, createDisplayModeQueue, WALLET_DISPLAY_MODE_KEY } from './display-mode.js';
 import { createLocalePreferenceCoordinator } from './locale-preference.js';
 import { supportsMultiVaultSpend } from './pqsb-spend-compatibility.js';
+import { createHistoryStore } from './history-storage.js';
+import { createNetworkSnapshotStore } from './network-snapshot-storage.js';
+import { createWalletDataEpoch } from './wallet-data-epoch.js';
 
 let corePromise;
 let lockWriteQueue = Promise.resolve();
@@ -34,6 +37,10 @@ const AUTO_LOCK_KEY = 'pq-wallet-auto-lock-v1';
 const AUTO_LOCK_ALARM = 'pq-wallet-auto-lock';
 const HISTORY_KEY = 'pq-wallet-transaction-history-v1';
 const SNAPSHOT_KEY = 'pq-wallet-network-snapshots-v1';
+const WALLET_DATA_EPOCH_KEY = 'pq-wallet-data-epoch-v1';
+const updateHistory = createHistoryStore(chrome.storage.local, HISTORY_KEY);
+const updateNetworkSnapshot = createNetworkSnapshotStore(chrome.storage.local, SNAPSHOT_KEY);
+const walletDataEpoch = createWalletDataEpoch(chrome.storage.local, WALLET_DATA_EPOCH_KEY);
 const PBKDF2_ITERATIONS = 600_000;
 const RECOVERY_NETWORK_KEY = 'pq-wallet-active-network-v1';
 const RECOVERY_LEVEL_KEY = 'pq-wallet-default-pqsb-level-v1';
@@ -76,6 +83,30 @@ let pendingDappWriteQueue = Promise.resolve();
 let pendingDappRestorePromise = null;
 let walletErasing = false;
 let walletEraseGeneration = 0;
+
+async function runWalletDataOperation(message, action) {
+  if (walletErasing) throw new Error('The wallet is being erased.');
+  const currentEpoch = await walletDataEpoch.get();
+  if (walletErasing) throw new Error('The wallet is being erased.');
+  if (message?.walletDataEpoch !== currentEpoch) {
+    throw new Error('The wallet changed while this operation was pending. Reload Poqum and try again.');
+  }
+  return action(currentEpoch);
+}
+
+async function getLocksForWalletData(message) {
+  if (walletErasing) throw new Error('The wallet is being erased.');
+  const currentEpoch = await walletDataEpoch.get();
+  if (walletErasing) throw new Error('The wallet is being erased.');
+  if (typeof message?.walletDataEpoch === 'string' && message.walletDataEpoch !== currentEpoch) {
+    throw new Error('The wallet changed while this operation was pending. Reload Poqum and try again.');
+  }
+  const locks = await getLocks();
+  if (walletErasing || await walletDataEpoch.get() !== currentEpoch) {
+    throw new Error('The wallet changed while this operation was pending. Reload Poqum and try again.');
+  }
+  return { locks, walletDataEpoch: currentEpoch };
+}
 
 const pendingDappMaps = {
   connect: pendingDappConnections,
@@ -1791,8 +1822,11 @@ async function eraseWallet() {
   if (walletErasing) throw new Error('Wallet erase is already in progress.');
   walletErasing = true;
   walletEraseGeneration += 1;
+  const historyDrain = updateHistory.pauseAndDrain();
+  const snapshotDrain = updateNetworkSnapshot.pauseAndDrain();
   const previousLockWriteQueue = lockWriteQueue;
   const task = (async () => {
+    await Promise.all([historyDrain, snapshotDrain]);
     // Drain and clear the connection queue before taking the wallet queue.
     // Payment signing uses connection -> wallet order, so erase must not hold
     // the wallet queue while waiting for an in-flight connection operation.
@@ -1801,7 +1835,11 @@ async function eraseWallet() {
       cachedPassphrase = null;
       cachedKey = null;
       await pendingDappWriteQueue.catch(() => {});
-      await chrome.storage.local.remove([WALLET_KEY, LOCKS_KEY, HISTORY_KEY, SNAPSHOT_KEY, SIGNED_DAPP_REQUESTS_KEY, DAPP_PAYMENT_RESULTS_KEY, BIOMETRIC_UNLOCK_KEY]);
+      await walletDataEpoch.advance();
+      await chrome.storage.local.remove([
+        WALLET_KEY, LOCKS_KEY, HISTORY_KEY, SNAPSHOT_KEY, SIGNED_DAPP_REQUESTS_KEY, DAPP_PAYMENT_RESULTS_KEY, BIOMETRIC_UNLOCK_KEY,
+        ...['network-watermarks', 'refresh-watermarks', 'observation-sequence', 'trimmed-rows', 'trimmed-floor'].map((suffix) => `${HISTORY_KEY}-${suffix}`),
+      ]);
       await chrome.storage.session.remove([SESSION_KEY, DAPP_PENDING_KEY, BIOMETRIC_SETUP_GENERATION_KEY]);
       for (const requestMap of Object.values(pendingDappMaps)) {
         for (const [requestId, pending] of requestMap) {
@@ -1815,7 +1853,11 @@ async function eraseWallet() {
     });
     return eraseTask;
   })();
-  const guardedTask = task.finally(() => { walletErasing = false; });
+  const guardedTask = task.finally(() => {
+    walletErasing = false;
+    updateHistory.resume();
+    updateNetworkSnapshot.resume();
+  });
   lockWriteQueue = guardedTask.catch(() => {});
   return guardedTask;
 }
@@ -2414,7 +2456,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       : message?.type === 'pqsb:erase-wallet'
         ? eraseWallet()
       : message?.type === 'pqsb:get-locks'
-        ? getLocks().then((locks) => ({ locks }))
+        ? getLocksForWalletData(message)
+      : message?.type === 'pqsb:update-history'
+        ? runWalletDataOperation(message, () => updateHistory.withRevalidation(message))
+      : message?.type === 'pqsb:begin-history-observation'
+        ? runWalletDataOperation(message, async (currentEpoch) => ({
+          revision: await updateHistory.beginObservation(), walletDataEpoch: currentEpoch,
+        }))
+      : message?.type === 'pqsb:update-network-snapshot'
+        ? isExtensionPage(sender)
+          ? runWalletDataOperation(message, () => updateNetworkSnapshot(message.networkId, message.snapshot))
+          : Promise.reject(new Error('Only Poqum pages can save network snapshots.'))
       : message?.type === 'pqsb:import-locks'
         ? updateLocks((locks) => {
           const addresses = new Set(Object.values(locks).map((lock) => `${lock.networkId}:${lock.address}`));
@@ -2446,9 +2498,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       : message?.type === 'pqsb:build-spend'
         ? buildSpend(message)
       : message?.type === 'pqsb:mark-broadcast'
-        ? markBroadcast(message)
+        ? runWalletDataOperation(message, () => markBroadcast(message))
         : message?.type === 'pqsb:update-lock-state'
-          ? updateLockState(message)
+          ? runWalletDataOperation(message, () => updateLockState(message))
         : null;
   if (!task) return false;
   task

@@ -1,5 +1,5 @@
 import { isValidSegwitAddress } from './src/bitcoin-address.js';
-import { mergeHistoryPreservingConfirmation, reconcileConfirmationStatus } from './src/history-merge.js';
+import { applyUnsavedConfirmations, confirmationKey, createHistoryObservationScopes, inferSelfTransferAmount, mergeHistoryFee, mergeHistoryPreservingConfirmation, reconcileStoredConfirmations, recordConfirmationObservation, recordHistoryListObservation, recheckHistoryConfirmations, selectHistoryObservation } from './src/history-merge.js';
 import { isSupportedDappUrl } from './src/dapp-origin.js';
 import { maximumRecipientSats } from './src/send-amount.js';
 import { isReusableReceiveVault, supportsMultiVaultSpend } from './src/pqsb-spend-compatibility.js';
@@ -8,6 +8,9 @@ import { enableBiometricUnlock, getBiometricPassphrase, hasBiometricUnlock } fro
 import { isMainScrollAtTop } from './src/home-history-scroll.js';
 import { observeBalanceCardForRefreshPosition } from './src/home-refresh-position.js';
 import { initializeLocalization } from './src/localization.js';
+import { FIAT_CURRENCY_KEY, currencyGroups, formatFiatAmount, freshFiatPrice, isFiatCurrency } from './src/fiat-currency.js';
+import { inertCurrencyBackground, moveCurrencyRadioFocus } from './src/currency-picker.js';
+import { createFiatPriceCache, FIAT_PRICE_CACHE_KEY, FIAT_PRICE_TTL_MS } from './src/fiat-price-cache.js';
 
 const localization = await initializeLocalization();
 
@@ -84,9 +87,8 @@ const LEVEL_KEY = 'pq-wallet-default-pqsb-level-v1';
 const BALANCE_UNIT_KEY = 'pq-wallet-balance-unit-sats-v1';
 const HISTORY_KEY = 'pq-wallet-transaction-history-v1';
 const SNAPSHOT_KEY = 'pq-wallet-network-snapshots-v1';
-const BTC_PRICE_CACHE_KEY = 'pq-wallet-btc-usd-cache-v1';
 const BALANCE_PROVIDER_PREFERENCE_KEY = 'pq-wallet-balance-provider-preference-v1';
-const BTC_PRICE_CACHE_TTL_MS = 60_000;
+const BTC_PRICE_CACHE_TTL_MS = FIAT_PRICE_TTL_MS;
 const SUPPORTED_LEVELS = [64, 72, 80, 87, 88, 95];
 const explorerBases = {
   mainnet: 'https://mempool.space/address/',
@@ -124,8 +126,18 @@ let currentLocks = [];
 let currentSpend = null;
 let defaultLevel = 72;
 let activity = [];
+const historyConfirmationChecks = new Map();
+const unsavedConfirmations = new Map();
+const confirmationObservations = new Map();
+const historyObservationScopes = createHistoryObservationScopes(confirmationObservations, unsavedConfirmations, async (networkId) => {
+  const stored = await chrome.storage.local.get([HISTORY_KEY, SNAPSHOT_KEY]);
+  return stored[HISTORY_KEY]?.[networkId] ?? stored[SNAPSHOT_KEY]?.[networkId]?.history ?? [];
+});
 let networkSnapshots = {};
+let walletDataEpoch = null;
 let storageWriteQueue = Promise.resolve();
+let networkSnapshotRevision = 0;
+let historyStorageRevision = 0;
 let balanceHidden = false;
 let balanceInSats = false;
 let sendStage = 'recipient';
@@ -148,9 +160,17 @@ let sendRecoveryAvailable = false;
 let sendFeeEstimateRequestId = 0;
 let receiveCopyResetTimer = null;
 let refreshGeneration = 0;
+const historyRefreshRequests = new Map();
 let refreshIndicatorGeneration = 0;
 let refreshIndicatorRequestGeneration = 0;
 let btcUsdPrice = 0;
+let selectedCurrency = 'USD';
+const fiatPrices = new Map();
+let fiatLoadingCode = 'USD';
+const fiatPriceCache = createFiatPriceCache({ storage: chrome.storage.local });
+let fiatExpiryTimer = null;
+let restoreCurrencyBackground = null;
+let currencyDraft = null;
 let bitcoinPriceRequest = null;
 let connectedDappTabId = null;
 let connectedDappConnectionId = null;
@@ -168,6 +188,10 @@ function showView(view) {
   byId('security-view').hidden = true;
   for (const id of ['home-view', 'receive-view', 'send-view']) byId(id).hidden = id !== `${view}-view`;
   byId(`${view}-view`).scrollTop = 0;
+  if (view === 'home' && activeNetworkId === 'mainnet'
+    && !freshFiatPrice(fiatPrices.get('USD'), BTC_PRICE_CACHE_TTL_MS)) {
+    void refreshBitcoinPrice();
+  }
 }
 
 let activeUnlockReveal = null;
@@ -314,6 +338,62 @@ function showSecurity(mode) {
 }
 
 function sendMessage(message) { return chrome.runtime.sendMessage(message); }
+async function beginHistoryObservation(walletEpoch = walletDataEpoch) {
+  if (typeof walletEpoch !== 'string') throw new Error('Wallet data is not ready. Reload Poqum and try again.');
+  const result = await sendMessage({ type: 'pqsb:begin-history-observation', walletDataEpoch: walletEpoch });
+  if (!result?.ok || !Number.isSafeInteger(result.revision) || result.walletDataEpoch !== walletEpoch) {
+    throw new Error(result?.error || 'Could not start history observation.');
+  }
+  return result.revision;
+}
+
+async function writeHistoryUpdate(networkId, update, { onRevalidationCandidates, walletEpoch = walletDataEpoch } = {}) {
+  if (typeof walletEpoch !== 'string') throw new Error('Wallet data is not ready. Reload Poqum and try again.');
+  const stamp = (tx) => {
+    const observation = confirmationObservations.get(confirmationKey(networkId, tx.txid));
+    if (!observation) return tx;
+    return {
+      ...tx, confirmed: observation.confirmed !== false, blockHeight: observation.blockHeight,
+      blockTime: observation.blockTime, confirmationRevision: observation.observedAt,
+    };
+  };
+  const stamped = update.patch
+    ? { patch: { ...update.patch, changes: stamp({ ...update.patch.changes, txid: update.patch.txid }) } }
+    : { ...update, entries: (update.entries || []).map(stamp) };
+  const result = await sendMessage({ type: 'pqsb:update-history', networkId, ...stamped, walletDataEpoch: walletEpoch });
+  if (!result?.ok || !Array.isArray(result.history)) throw new Error(result?.error || 'Could not save transaction history.');
+  reconcileStoredConfirmations(result.history, networkId, unsavedConfirmations, confirmationObservations);
+  onRevalidationCandidates?.(Array.isArray(result.revalidationCandidates) ? result.revalidationCandidates : []);
+  return result.history;
+}
+
+function reconcileHistoryStorage(histories) {
+  for (const networkId of ['mainnet', 'testnet4']) {
+    if (Array.isArray(histories?.[networkId])) {
+      reconcileStoredConfirmations(histories[networkId], networkId, unsavedConfirmations, confirmationObservations);
+    }
+  }
+}
+
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area !== 'local' || !changes[HISTORY_KEY]) return;
+  historyStorageRevision++;
+  for (const networkId of ['mainnet', 'testnet4']) void historyObservationScopes.invalidate(networkId);
+  if (!changes[HISTORY_KEY].newValue) return;
+  const histories = changes[HISTORY_KEY].newValue;
+  reconcileHistoryStorage(histories);
+  if (Array.isArray(histories[activeNetworkId])) {
+    activity = applyUnsavedConfirmations(histories[activeNetworkId], activeNetworkId, unsavedConfirmations, confirmationObservations)
+      .sort(compareHistoryActivity).slice(0, 10);
+    renderHistory();
+    if (activeTransactionDetails && (activeTransactionDetails.networkId || activeNetworkId) === activeNetworkId) {
+      const current = activity.find((tx) => tx.txid === activeTransactionDetails.txid
+        && historyDirection(tx) === historyDirection(activeTransactionDetails));
+      if (current) Object.assign(activeTransactionDetails, mergeHistoryFee(activeTransactionDetails, current));
+      renderTransactionDetails(activeTransactionDetails);
+    }
+  }
+});
 
 async function sendMessageWithTimeout(message, timeoutMs, timeoutMessage) {
   let timeoutId;
@@ -928,7 +1008,9 @@ function renderTryCounter(value) {
 function coinUnit(networkId = activeNetworkId) { return networkId === 'mainnet' ? 'BTC' : 'tBTC'; }
 function compactAddress(address) { return address.length > 30 ? `${address.slice(0, 13)}…${address.slice(-10)}` : address; }
 function displayAddress(address) { return address.length > 24 ? `${address.slice(0, 10)}…${address.slice(-8)}` : address; }
-function isConfirmedStatus(status) { return status?.confirmed === true || Number(status?.block_height) > 0; }
+function isConfirmedStatus(status) {
+  return status?.confirmed === true && Number.isSafeInteger(status.block_height) && status.block_height > 0;
+}
 function transactionSortTime(tx) { return tx.confirmed ? Number(tx.blockTime || 0) * 1_000 : Number(tx.firstSeen || 0); }
 function transactionDateLabel(tx) {
   const timestamp = transactionSortTime(tx);
@@ -951,70 +1033,201 @@ function usdForSats(amountSats, networkId = activeNetworkId) {
   if (!Number.isFinite(btcUsdPrice) || btcUsdPrice <= 0) return '';
   return `≈ $${((Number(amountSats || 0) / 100_000_000) * btcUsdPrice).toFixed(2)}`;
 }
+function homeFiatForSats(amountSats) {
+  if (selectedCurrency === 'none') return '';
+  const price = activeNetworkId !== 'mainnet' ? 0
+    : fiatPrices.get(selectedCurrency)?.price || 0;
+  return formatFiatAmount(amountSats, selectedCurrency, price, { allowZero: activeNetworkId !== 'mainnet' });
+}
+
+
+function renderCurrencyOptions() {
+  const list = byId('currency-options');
+  list.replaceChildren();
+  for (const group of currencyGroups(byId('currency-search').value)) {
+    if (!group.currencies.length) continue;
+    if (group.label) {
+      const heading = document.createElement('div');
+      heading.className = 'currency-group-label';
+      heading.textContent = group.label;
+      list.append(heading);
+    }
+    for (const currency of group.currencies) {
+      const option = document.createElement('button');
+      option.type = 'button';
+      option.className = 'currency-option';
+      option.dataset.currency = currency.code;
+      option.setAttribute('role', 'radio');
+      option.setAttribute('aria-checked', String(currency.code === selectedCurrency));
+      const symbol = document.createElement('span');
+      symbol.className = 'currency-symbol';
+      symbol.textContent = currency.symbol;
+      symbol.setAttribute('aria-hidden', 'true');
+      const copy = document.createElement('span');
+      copy.className = 'currency-copy';
+      const code = document.createElement('strong');
+      code.textContent = currency.code === 'none' ? 'None' : currency.code;
+      const name = document.createElement('small');
+      name.textContent = currency.name;
+      copy.append(code, name);
+      const radio = document.createElement('span');
+      radio.className = 'currency-radio';
+      radio.setAttribute('aria-hidden', 'true');
+      option.append(symbol, copy, radio);
+      option.addEventListener('click', async () => {
+        try {
+          await chrome.storage.local.set({ [FIAT_CURRENCY_KEY]: currency.code });
+          selectedCurrency = currency.code;
+          renderBalance();
+          closeCurrencySheet();
+          void refreshBitcoinPrice();
+        } catch {
+          // Keep the picker open if the preference could not be saved.
+        }
+      });
+      list.append(option);
+    }
+  }
+  updateCurrencyRadioStates();
+}
+
+function updateCurrencyRadioStates() {
+  const options = [...byId('currency-options').querySelectorAll('.currency-option')];
+  const selected = options.find((option) => option.dataset.currency === (currencyDraft ?? selectedCurrency));
+  const focusTarget = options.includes(document.activeElement) ? document.activeElement : selected || options[0];
+  for (const option of options) {
+    option.setAttribute('aria-checked', String(option === selected));
+    option.tabIndex = option === focusTarget ? 0 : -1;
+  }
+}
+
+function closeCurrencySheet(restoreFocus = true) {
+  byId('currency-sheet').hidden = true;
+  restoreCurrencyBackground?.();
+  restoreCurrencyBackground = null;
+  currencyDraft = null;
+  byId('currency-open').setAttribute('aria-expanded', 'false');
+  byId('currency-search').value = '';
+  if (restoreFocus) byId('currency-open').focus({ preventScroll: true });
+}
+
+byId('currency-open').addEventListener('click', () => {
+  currencyDraft = selectedCurrency;
+  renderCurrencyOptions();
+  byId('currency-sheet').hidden = false;
+  const sheet = byId('currency-sheet');
+  restoreCurrencyBackground?.();
+  restoreCurrencyBackground = inertCurrencyBackground(sheet);
+  byId('currency-open').setAttribute('aria-expanded', 'true');
+  byId('currency-search').focus();
+});
+byId('currency-search').addEventListener('input', renderCurrencyOptions);
+byId('currency-close').addEventListener('click', closeCurrencySheet);
+byId('currency-backdrop').addEventListener('click', closeCurrencySheet);
+byId('currency-sheet').addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeCurrencySheet();
+    return;
+  }
+  const options = [...byId('currency-options').querySelectorAll('.currency-option')];
+  const index = options.indexOf(document.activeElement);
+  if (index >= 0) {
+    const next = moveCurrencyRadioFocus(options, document.activeElement, event.key);
+    if (next !== null) {
+      event.preventDefault();
+      currencyDraft = next;
+      return;
+    }
+  }
+  if (event.key === 'Tab') {
+    const focusable = [...byId('currency-sheet').querySelector('.currency-panel').querySelectorAll('button, input')]
+      .filter((element) => element.tabIndex >= 0 && !element.disabled);
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first?.focus();
+    }
+  }
+});
+new MutationObserver(() => {
+  if (byId('home-view').hidden && !byId('currency-sheet').hidden) closeCurrencySheet(false);
+}).observe(byId('home-view'), { attributes: true, attributeFilter: ['hidden'] });
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area === 'local' && changes[FIAT_PRICE_CACHE_KEY]?.newValue?.prices) {
+    void fiatPriceCache.read().then((cache) => { if (cache) applyFiatQuotes(cache); }).catch(() => {});
+  }
+  if (area !== 'local' || !changes[FIAT_CURRENCY_KEY]) return;
+  const value = changes[FIAT_CURRENCY_KEY].newValue;
+  selectedCurrency = isFiatCurrency(value) ? value : 'USD';
+  currencyDraft = selectedCurrency;
+  if (!byId('currency-sheet').hidden) updateCurrencyRadioStates();
+  renderBalance();
+  void refreshBitcoinPrice();
+});
+function applyFiatQuotes(cache) {
+  if (!cache) return;
+  btcUsdPrice = Number(cache.prices?.USD) || 0;
+  fiatPrices.clear();
+  if (cache) {
+    for (const [code, price] of Object.entries(cache.prices)) {
+      fiatPrices.set(code, { price, fetchedAt: cache.fetchedAt });
+    }
+  }
+  clearTimeout(fiatExpiryTimer);
+  const remaining = cache.fetchedAt + BTC_PRICE_CACHE_TTL_MS - Date.now();
+  if (remaining > 0) fiatExpiryTimer = setTimeout(refreshVisibleFiatQuotes, remaining);
+  renderHistory();
+  renderBalance();
+  renderDappReviewFiatQuote();
+  if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
+}
+
+function renderDappReviewFiatQuote() {
+  if (!dappPaymentRequestId || sendStage !== 'review' || byId('send-view').hidden || !currentSpend) return;
+  const amountUsd = byId('send-summary').querySelector('.review-amount-usd');
+  if (!amountUsd) return;
+  const fiat = usdForSats(currentSpend.recipientSats, currentSpend.lock.networkId);
+  amountUsd.textContent = fiat;
+  amountUsd.hidden = !fiat;
+}
+
+function refreshVisibleFiatQuotes() {
+  const reviewVisible = dappPaymentRequestId && sendStage === 'review' && !byId('send-view').hidden;
+  if (activeNetworkId === 'mainnet' && (!byId('home-view').hidden || reviewVisible)) void refreshBitcoinPrice();
+}
+
 async function loadCachedBitcoinPrice() {
-  const stored = await chrome.storage.local.get(BTC_PRICE_CACHE_KEY);
-  const cached = stored[BTC_PRICE_CACHE_KEY];
-  if (Number.isFinite(Number(cached?.price)) && Number(cached.price) > 0
-    && Date.now() - Number(cached.fetchedAt || 0) < BTC_PRICE_CACHE_TTL_MS) {
-    btcUsdPrice = Number(cached.price);
-    renderHistory();
+  const cached = await fiatPriceCache.read({ allowStale: true }).catch(() => null);
+  applyFiatQuotes(cached);
+}
+
+async function refreshBitcoinPrice() {
+  fiatLoadingCode = selectedCurrency;
+  if (bitcoinPriceRequest) {
     renderBalance();
-    if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
-  } else {
-    btcUsdPrice = 0;
-    renderHistory();
+    return bitcoinPriceRequest;
+  }
+  bitcoinPriceRequest = fiatPriceCache.refresh().catch(() => null);
+  renderBalance();
+  try {
+    const cache = await bitcoinPriceRequest;
+    if (cache) applyFiatQuotes(cache);
+    else {
+      clearTimeout(fiatExpiryTimer);
+      fiatExpiryTimer = setTimeout(refreshVisibleFiatQuotes,
+        Math.min(2_147_483_647, Math.max(1_000, fiatPriceCache.retryDelay() || 15_000)));
+    }
+    return btcUsdPrice;
+  } finally {
+    bitcoinPriceRequest = null;
+    fiatLoadingCode = null;
     renderBalance();
   }
-  return cached;
-}
-async function refreshBitcoinPrice({ force = false } = {}) {
-  if (bitcoinPriceRequest) return bitcoinPriceRequest;
-  bitcoinPriceRequest = (async () => {
-    const stored = await chrome.storage.local.get(BTC_PRICE_CACHE_KEY);
-    const cached = stored[BTC_PRICE_CACHE_KEY];
-    const cachedAt = Number(cached?.fetchedAt || 0);
-    if (!force && Number.isFinite(Number(cached?.price)) && Number(cached.price) > 0
-      && Date.now() - cachedAt < BTC_PRICE_CACHE_TTL_MS) {
-      btcUsdPrice = Number(cached.price);
-      renderHistory();
-      renderBalance();
-      if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
-      return btcUsdPrice;
-    }
-    try {
-      const priceData = await fetchJsonWithTimeout(
-        'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd',
-        8_000,
-        'Bitcoin price',
-      );
-      const price = Number(priceData?.bitcoin?.usd);
-      if (!Number.isFinite(price) || price <= 0) throw new Error('CoinGecko returned an invalid Bitcoin price.');
-      btcUsdPrice = price;
-      await chrome.storage.local.set({
-        [BTC_PRICE_CACHE_KEY]: { price, fetchedAt: Date.now() },
-      });
-      renderHistory();
-      renderBalance();
-      if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
-      return price;
-    } catch {
-      if (Number.isFinite(Number(cached?.price)) && Number(cached.price) > 0
-        && Date.now() - cachedAt < BTC_PRICE_CACHE_TTL_MS) {
-        btcUsdPrice = Number(cached.price);
-        renderHistory();
-        renderBalance();
-        if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
-        return btcUsdPrice;
-      }
-      btcUsdPrice = 0;
-      renderHistory();
-      renderBalance();
-      if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
-      return 0;
-    }
-  })();
-  try { return await bitcoinPriceRequest; }
-  finally { bitcoinPriceRequest = null; }
 }
 function historyDirection(tx) {
   if (tx?.direction === 'sent' || tx?.direction === 'received') return tx.direction;
@@ -1037,7 +1250,7 @@ function countsTowardTotalBalance(lock) {
   return !lock.spentBy && !lock.lock?.spent_by && !lock.spendCommitment;
 }
 
-function persistNetworkState(locks, networkId, history = undefined) {
+function persistNetworkState(locks, networkId, history = undefined, walletEpoch = walletDataEpoch) {
   const networkLocks = Object.values(locks).filter((lock) => lock.networkId === networkId && countsTowardTotalBalance(lock));
   const confirmed = networkLocks.reduce((sum, lock) => sum + Number(lock.balance?.confirmed || 0), 0);
   const unconfirmed = networkLocks.reduce((sum, lock) => sum + Number(lock.balance?.unconfirmed || 0), 0);
@@ -1051,10 +1264,18 @@ function persistNetworkState(locks, networkId, history = undefined) {
     checkedAt,
     ...(Array.isArray(history) ? { history: history.slice(0, 10) } : {}),
   };
-  storageWriteQueue = storageWriteQueue.catch(() => {}).then(() => chrome.storage.local.set({
-    [SNAPSHOT_KEY]: networkSnapshots,
-  }));
-  return storageWriteQueue;
+  return queueNetworkSnapshotsWrite(networkId, walletEpoch);
+}
+
+function queueNetworkSnapshotsWrite(networkId, walletEpoch = walletDataEpoch) {
+  if (typeof walletEpoch !== 'string') return Promise.reject(new Error('Wallet data is not ready. Reload Poqum and try again.'));
+  networkSnapshotRevision++;
+  const snapshot = structuredClone(networkSnapshots[networkId] || {});
+  const write = sendMessage({ type: 'pqsb:update-network-snapshot', networkId, snapshot, walletDataEpoch: walletEpoch }).then((result) => {
+    if (!result?.ok) throw new Error(result?.error || 'Could not save the network snapshot.');
+  });
+  storageWriteQueue = Promise.all([storageWriteQueue.catch(() => {}), write]).then(() => undefined).catch(() => {});
+  return write;
 }
 
 function renderBalance() {
@@ -1080,8 +1301,21 @@ function renderBalance() {
     ? '••••••••'
     : balanceInSats ? Number(total).toLocaleString() : (total / 100_000_000).toFixed(8);
   const balanceUsd = byId('total-balance-usd');
-  balanceUsd.textContent = balanceHidden ? '••••' : usdForSats(total) ? `${usdForSats(total)} USD` : '';
-  balanceUsd.hidden = !balanceUsd.textContent;
+  const currencyButton = byId('currency-open');
+  currencyButton.textContent = selectedCurrency === 'none' ? 'Show fiat value' : selectedCurrency;
+  currencyButton.setAttribute('aria-label', selectedCurrency === 'none' ? 'Show fiat value' : `Change currency, ${selectedCurrency}`);
+  const fiatPrice = fiatPrices.get(selectedCurrency)?.price || 0;
+  const showFiatSkeleton = !balanceHidden && activeNetworkId === 'mainnet'
+    && selectedCurrency !== 'none' && fiatLoadingCode === selectedCurrency && !(fiatPrice > 0);
+  balanceUsd.setAttribute('aria-busy', String(showFiatSkeleton));
+  if (showFiatSkeleton) {
+    const skeleton = document.createElement('span');
+    skeleton.className = 'fiat-loading';
+    skeleton.setAttribute('aria-hidden', 'true');
+    balanceUsd.replaceChildren(skeleton);
+  } else {
+    balanceUsd.textContent = selectedCurrency === 'none' ? '' : balanceHidden ? '••••' : homeFiatForSats(total);
+  }
   byId('coin-unit').textContent = balanceInSats ? 'sats' : coinUnit();
   byId('coin-unit').setAttribute('aria-label', balanceInSats ? 'Show balance in BTC' : 'Show balance in satoshis');
   byId('pending-total').textContent = balanceHidden ? '•••••• sats' : sats(pending);
@@ -1104,15 +1338,17 @@ function renderBalance() {
 function renderHistory() {
   const list = byId('history-list');
   list.replaceChildren();
-  const pendingBalance = currentLocks.reduce((sum, lock) => sum + Number(lock.balance?.unconfirmed || 0), 0);
+  const pendingBalances = currentLocks.map((lock) => Number(lock.balance?.unconfirmed || 0));
+  const pendingReceived = pendingBalances.reduce((sum, value) => sum + Math.max(0, value), 0);
+  const pendingSent = pendingBalances.reduce((sum, value) => sum + Math.min(0, value), 0);
   const visibleActivity = activity.filter((tx) => historyDirection(tx)).sort(compareHistoryActivity);
   const hasPendingActivity = visibleActivity.some((tx) => !tx.confirmed);
-  byId('history-empty').hidden = visibleActivity.length > 0 || pendingBalance !== 0;
+  byId('history-empty').hidden = visibleActivity.length > 0 || pendingReceived !== 0 || pendingSent !== 0;
   byId('history-empty-copy').textContent = activeNetworkId === 'testnet4'
     ? localization.t('Get free test coins from the Testnet 4 faucet and they will show up here.')
     : localization.t('Your Bitcoin transactions will show up here.');
   byId('history-empty-faucet').hidden = activeNetworkId !== 'testnet4';
-  if (pendingBalance !== 0 && !hasPendingActivity) {
+  for (const pendingBalance of !hasPendingActivity ? [pendingReceived, pendingSent].filter(Boolean) : []) {
     const item = document.createElement('button');
     item.type = 'button';
     const direction = pendingBalance > 0 ? 'received' : 'sent';
@@ -1159,27 +1395,30 @@ function renderHistory() {
       checkWrap.dataset.checkState = 'checking';
       label.textContent = 'Checking confirmation…';
       try {
-        await refreshBalances();
-        const stillPending = currentLocks.reduce((sum, lock) => sum + Number(lock.balance?.unconfirmed || 0), 0) !== 0;
+        const refreshed = await refreshBalances();
+        if (refreshed === false) throw new Error('Refresh failed.');
+        const stillPending = currentLocks.some((lock) => Number(lock.balance?.unconfirmed || 0) !== 0);
         if (stillPending) {
-          const liveWrap = document.querySelector('.pending-balance')?.closest('.history-check-wrap') || checkWrap;
+          const liveWrap = document.querySelector(`.pending-balance.${direction}`)?.closest('.history-check-wrap') || checkWrap;
           const liveLabel = liveWrap.querySelector('.pending-caption');
           liveWrap.dataset.checkState = 'waiting';
           liveWrap.classList.remove('shake');
           void liveWrap.offsetWidth;
           liveWrap.classList.add('shake');
           if (liveLabel) liveLabel.textContent = 'Still unconfirmed · checked just now';
-          window.setTimeout(() => { delete liveWrap.dataset.checkState; }, 1_200);
+          window.setTimeout(() => { delete liveWrap.dataset.checkState; renderHistory(); }, 1_200);
         } else {
           checkWrap.dataset.checkState = 'confirmed';
         }
       } catch {
-        checkWrap.dataset.checkState = 'waiting';
-        checkWrap.classList.remove('shake');
-        void checkWrap.offsetWidth;
-        checkWrap.classList.add('shake');
-        label.textContent = 'Could not check · tap to retry';
-        window.setTimeout(() => { delete checkWrap.dataset.checkState; }, 1_200);
+        const liveWrap = document.querySelector(`.pending-balance.${direction}`)?.closest('.history-check-wrap') || checkWrap;
+        liveWrap.dataset.checkState = 'waiting';
+        liveWrap.classList.remove('shake');
+        void liveWrap.offsetWidth;
+        liveWrap.classList.add('shake');
+        const liveLabel = liveWrap.querySelector('.pending-caption') || label;
+        liveLabel.textContent = 'Could not check · tap to retry';
+        window.setTimeout(() => { delete liveWrap.dataset.checkState; renderHistory(); }, 1_200);
       } finally {
         item.disabled = false;
       }
@@ -1254,6 +1493,9 @@ function renderHistory() {
       } else {
         const checkWrap = document.createElement('div');
         checkWrap.className = 'history-check-wrap';
+        const checkId = historyCheckId(tx);
+        checkWrap.id = `${checkId}-${direction}`;
+        checkWrap.dataset.historyCheckKey = checkId;
         const detailsButton = document.createElement('button');
         detailsButton.type = 'button';
         detailsButton.className = 'history-details-button';
@@ -1266,7 +1508,7 @@ function renderHistory() {
         item.addEventListener('click', () => { void showTransactionDetails(tx); });
         icon.addEventListener('click', (event) => {
           event.stopPropagation();
-          void checkTransactionConfirmation(tx, item, checkWrap, icon);
+          void checkTransactionConfirmation(tx);
         });
         detailsButton.addEventListener('click', (event) => {
           event.stopPropagation();
@@ -1274,6 +1516,7 @@ function renderHistory() {
         });
         item.append(icon, detailsButton);
         checkWrap.append(item);
+        applyHistoryCheckState(checkWrap, historyConfirmationChecks.get(checkId));
         group.append(checkWrap);
       }
     }
@@ -1281,71 +1524,100 @@ function renderHistory() {
   }
 }
 
-async function checkTransactionConfirmation(tx, row, wrap, checkButton = row) {
-  if (wrap.dataset.checkState === 'checking' || tx.confirmed) return;
-  wrap.dataset.checkState = 'checking';
-  checkButton.disabled = true;
-  row.setAttribute('aria-busy', 'true');
-  const icon = checkButton;
-  const pendingIcon = icon?.innerHTML || '';
-  if (icon) icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5"/></svg>';
-  const subtitle = row.querySelector('.history-content span');
-  const previousSubtitle = subtitle?.textContent || '';
-  if (subtitle) setHistorySubtitle(row, 'Checking confirmation…');
+function historyCheckId(tx) {
+  return `history-check-${tx.networkId || activeNetworkId}-${tx.txid}`;
+}
+
+function historyCheckWraps(id) {
+  return [...document.querySelectorAll('[data-history-check-key]')]
+    .filter((wrap) => wrap.dataset.historyCheckKey === id);
+}
+
+function applyHistoryCheckState(wrap, state) {
+  if (!state) return;
+  const row = wrap.querySelector('.history-item');
+  const icon = wrap.querySelector('.history-check-button');
+  if (!row || !icon) return;
+  wrap.dataset.checkState = state.phase;
+  icon.disabled = state.phase === 'checking';
+  if (state.phase === 'checking') {
+    row.setAttribute('aria-busy', 'true');
+    icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5"/></svg>';
+  } else {
+    row.removeAttribute('aria-busy');
+    icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+    icon.setAttribute('aria-label', state.phase === 'waiting'
+      ? 'Still unconfirmed. Activate the clock icon to check again.'
+      : 'Could not check confirmation. Activate the clock icon to try again.');
+  }
+  setHistorySubtitle(row, state.message);
+}
+
+async function checkTransactionConfirmation(tx) {
+  const id = historyCheckId(tx);
+  if (historyConfirmationChecks.get(id)?.phase === 'checking' || tx.confirmed) return;
+  const checking = { phase: 'checking', message: 'Checking confirmation…' };
+  historyConfirmationChecks.set(id, checking);
+  const updateLive = (state) => {
+    for (const wrap of historyCheckWraps(id)) applyHistoryCheckState(wrap, state);
+  };
+  updateLive(checking);
   const networkId = tx.networkId || activeNetworkId;
+  const operationWalletEpoch = walletDataEpoch;
+  const finishObservation = historyObservationScopes.begin(networkId);
+  let feedback;
   try {
+    const observedAt = await beginHistoryObservation(operationWalletEpoch);
     const status = await fetchJsonWithTimeout(
       `${apiBases[networkId]}/tx/${encodeURIComponent(tx.txid)}/status`,
       8_000,
       'transaction confirmation check',
     );
-    if (status?.confirmed === true && Number(status.block_height) > 0) {
-      tx.confirmed = true;
-      tx.blockHeight = Number(status.block_height);
-      tx.blockTime = Number(status.block_time || tx.blockTime || 0);
-      wrap.dataset.checkState = 'confirmed';
-      const saved = await chrome.storage.local.get(HISTORY_KEY);
-      const byNetwork = saved[HISTORY_KEY] && typeof saved[HISTORY_KEY] === 'object' ? saved[HISTORY_KEY] : {};
-      const entries = Array.isArray(byNetwork[networkId]) ? byNetwork[networkId] : [];
-      byNetwork[networkId] = entries.map((entry) => entry.txid === tx.txid
-        ? { ...entry, confirmed: true, blockHeight: tx.blockHeight, blockTime: tx.blockTime }
-        : entry);
-      await chrome.storage.local.set({ [HISTORY_KEY]: byNetwork });
-      activity = activity.map((entry) => entry.txid === tx.txid ? tx : entry);
-      // The row status endpoint can confirm before the cached per-vault
-      // balance snapshot updates. Refresh balances too, or the balance card
-      // and synthetic aggregate pending row keep showing already-confirmed sats.
-      void refreshBalances({ networkId, networkOnly: true });
-    } else {
-      wrap.dataset.checkState = 'waiting';
-      wrap.classList.remove('shake');
-      void wrap.offsetWidth;
-      wrap.classList.add('shake');
-      if (icon) icon.innerHTML = pendingIcon;
-      if (subtitle) setHistorySubtitle(row, 'Still unconfirmed · checked just now');
-      checkButton.setAttribute('aria-label', 'Still unconfirmed. Activate the clock icon to check again.');
-      window.setTimeout(() => { if (!tx.confirmed) delete wrap.dataset.checkState; }, 1_200);
+    if (walletDataEpoch !== operationWalletEpoch) return;
+    if (typeof status?.confirmed !== 'boolean'
+      || (status.confirmed && !(Number.isSafeInteger(status.block_height) && status.block_height > 0))) {
+      throw new Error('Invalid confirmation response.');
     }
+    const accepted = recordConfirmationObservation(networkId, {
+      txid: tx.txid, confirmed: status?.confirmed,
+      blockHeight: status?.block_height, blockTime: status?.block_time,
+    }, unsavedConfirmations, confirmationObservations, observedAt);
+    if (accepted) Object.assign(tx, applyUnsavedConfirmations([tx], networkId, unsavedConfirmations, confirmationObservations)[0]);
+    if (accepted && tx.confirmed) {
+      try {
+        await writeHistoryUpdate(networkId, { patch: {
+          txid: tx.txid, changes: { confirmed: tx.confirmed, blockHeight: tx.blockHeight, blockTime: tx.blockTime },
+        } }, { walletEpoch: operationWalletEpoch });
+      } catch {
+        // The network confirmation remains valid if local persistence fails.
+      }
+      if (walletDataEpoch !== operationWalletEpoch) return;
+      if (activeNetworkId === networkId) activity = applyUnsavedConfirmations(activity, networkId, unsavedConfirmations, confirmationObservations);
+      historyConfirmationChecks.delete(id);
+      renderHistory();
+      void refreshBalances({ networkId, networkOnly: true, walletEpoch: operationWalletEpoch });
+      return;
+    }
+    feedback = { phase: 'waiting', message: 'Still unconfirmed · checked just now' };
   } catch {
-    wrap.dataset.checkState = 'waiting';
+    feedback = { phase: 'error', message: 'Could not check · select clock to retry' };
+  } finally {
+    await finishObservation();
+  }
+  if (walletDataEpoch !== operationWalletEpoch) return;
+  historyConfirmationChecks.set(id, feedback);
+  updateLive(feedback);
+  for (const wrap of historyCheckWraps(id)) {
     wrap.classList.remove('shake');
     void wrap.offsetWidth;
     wrap.classList.add('shake');
-    if (icon) icon.innerHTML = pendingIcon;
-    if (subtitle) setHistorySubtitle(row, 'Could not check · select clock to retry');
-    checkButton.setAttribute('aria-label', 'Could not check confirmation. Activate the clock icon to try again.');
-    window.setTimeout(() => { if (!tx.confirmed) delete wrap.dataset.checkState; }, 1_200);
-  } finally {
-    checkButton.disabled = false;
-    row.removeAttribute('aria-busy');
-    if (tx.confirmed) {
-      row.classList.remove('pending', 'pending-interactive');
-      row.classList.add('confirmed');
-      if (icon) icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
-    }
-    if (subtitle && tx.confirmed) setHistorySubtitle(row, transactionTimeLabel(tx) + ' · Confirmed');
-    else if (subtitle && !['waiting'].includes(wrap.dataset.checkState)) setHistorySubtitle(row, previousSubtitle);
   }
+  window.setTimeout(() => {
+    if (historyConfirmationChecks.get(id) !== feedback) return;
+    historyConfirmationChecks.delete(id);
+    for (const wrap of historyCheckWraps(id)) delete wrap.dataset.checkState;
+    if (activeNetworkId === networkId) renderHistory();
+  }, 1_200);
 }
 
 function setHistorySubtitle(row, text) {
@@ -1372,42 +1644,56 @@ async function showTransactionDetails(tx) {
     dialog.classList.add('is-visible');
   }
   const networkId = tx.networkId || activeNetworkId;
+  const operationWalletEpoch = walletDataEpoch;
+  const finishObservation = historyObservationScopes.begin(networkId);
   try {
+    const observedAt = await beginHistoryObservation(operationWalletEpoch);
     const details = await fetchJsonWithTimeout(
       `${apiBases[networkId]}/tx/${encodeURIComponent(tx.txid)}`,
       8_000,
       'transaction details',
     );
+    if (walletDataEpoch !== operationWalletEpoch) return;
     if (activeTransactionDetails !== tx) return;
-    if (Number.isSafeInteger(Number(details?.fee))) tx.feeSats = Number(details.fee);
-    if (details?.status) {
-      tx.confirmed = isConfirmedStatus(details.status);
-      tx.blockTime = Number(details.status.block_time || tx.blockTime || 0);
-      tx.blockHeight = Number(details.status.block_height || tx.blockHeight || 0);
+    const feeRevision = tx.feeRevision ?? (tx.feeSats != null ? tx.metadataRevision || 0 : 0);
+    if (details?.fee != null && Number.isSafeInteger(Number(details.fee)) && Number(details.fee) >= 0 && observedAt >= feeRevision) {
+      tx.feeSats = Number(details.fee);
+      tx.feeRevision = observedAt;
     }
+    if (details?.status) {
+      recordConfirmationObservation(networkId, {
+        txid: tx.txid, confirmed: details.status.confirmed, blockHeight: details.status.block_height,
+        blockTime: details.status.block_time,
+      }, unsavedConfirmations, confirmationObservations, observedAt);
+      Object.assign(tx, applyUnsavedConfirmations([tx], networkId, unsavedConfirmations, confirmationObservations)[0]);
+    }
+    let tip = null;
     if (tx.confirmed && tx.blockHeight) {
       try {
-        const tip = Number(await fetchJsonWithTimeout(`${apiBases[networkId]}/blocks/tip/height`, 5_000, 'block height'));
-        if (Number.isSafeInteger(tip) && tip >= tx.blockHeight) tx.confirmations = tip - tx.blockHeight + 1;
+        tip = Number(await fetchJsonWithTimeout(`${apiBases[networkId]}/blocks/tip/height`, 5_000, 'block height'));
       } catch {}
     }
+    if (walletDataEpoch !== operationWalletEpoch) return;
+    if (activeTransactionDetails !== tx) return;
+    Object.assign(tx, applyUnsavedConfirmations([tx], networkId, unsavedConfirmations, confirmationObservations)[0]);
+    tx.confirmations = tx.confirmed && Number.isSafeInteger(tip) && tip >= tx.blockHeight
+      ? tip - tx.blockHeight + 1
+      : tx.confirmed && Number.isSafeInteger(tx.confirmations) && tx.confirmations > 0 ? tx.confirmations : 0;
+    if (activeNetworkId === networkId) activity = applyUnsavedConfirmations(activity, networkId, unsavedConfirmations, confirmationObservations);
     renderTransactionDetails(tx);
-    const stored = await chrome.storage.local.get(HISTORY_KEY);
-    const byNetwork = stored[HISTORY_KEY] && typeof stored[HISTORY_KEY] === 'object' ? stored[HISTORY_KEY] : {};
-    byNetwork[networkId] = (Array.isArray(byNetwork[networkId]) ? byNetwork[networkId] : []).map((entry) => entry.txid === tx.txid
-      ? {
-          ...entry,
-          feeSats: tx.feeSats,
-          confirmed: tx.confirmed,
-          blockHeight: tx.blockHeight,
-          blockTime: tx.blockTime,
-          confirmations: tx.confirmations,
-        }
-      : entry);
-    await chrome.storage.local.set({ [HISTORY_KEY]: byNetwork });
+    renderHistory();
+    await writeHistoryUpdate(networkId, { patch: {
+      txid: tx.txid, changes: {
+        confirmed: tx.confirmed, blockHeight: tx.blockHeight, blockTime: tx.blockTime,
+        feeSats: tx.feeSats, feeRevision: tx.feeRevision, metadataRevision: tx.metadataRevision, confirmations: tx.confirmations,
+      },
+    } }, { walletEpoch: operationWalletEpoch });
+    if (walletDataEpoch !== operationWalletEpoch) return;
     renderHistory();
   } catch {
     // Keep the transaction sheet usable with cached history when details are unavailable.
+  } finally {
+    await finishObservation();
   }
 }
 
@@ -1446,6 +1732,7 @@ function animateTransactionSheet(open) {
 }
 
 function renderTransactionDetails(tx) {
+  tx = applyUnsavedConfirmations([tx], tx.networkId || activeNetworkId, unsavedConfirmations, confirmationObservations)[0];
   const direction = historyDirection(tx);
   const amountSats = Number.isSafeInteger(tx.amountSats) ? tx.amountSats : Math.abs(Number(tx.netSats || 0));
   const sign = direction === 'received' ? '+' : '−';
@@ -1469,7 +1756,7 @@ function renderTransactionDetails(tx) {
   byId('transaction-detail-status-sub').textContent = tx.confirmed && tx.blockHeight ? `Block ${Number(tx.blockHeight).toLocaleString()}` : tx.confirmed ? '' : 'No confirmations yet';
   byId('transaction-detail-date-label').textContent = tx.confirmed ? 'Date' : 'First seen';
   byId('transaction-detail-date').textContent = `${new Date(transactionSortTime(tx) || Date.now()).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
-  const fee = Number(tx.feeSats);
+  const fee = tx.feeSats == null ? NaN : Number(tx.feeSats);
   byId('transaction-detail-fee').textContent = balanceHidden ? '•••• sats' : Number.isSafeInteger(fee) && fee >= 0 ? sats(fee) : 'Unavailable';
   byId('transaction-detail-fee-usd').textContent = !balanceHidden && Number.isSafeInteger(fee) && fee >= 0 ? usdForSats(fee) : '';
   byId('transaction-detail-txid').textContent = compactAddress(tx.txid);
@@ -1483,42 +1770,85 @@ function renderVaults() {
   renderBalance();
 }
 
-async function loadLocks({ isCurrent = () => true } = {}) {
-  const [lockResult, stored] = await Promise.all([
-    sendMessage({ type: 'pqsb:get-locks' }),
+async function loadLocks({ isCurrent = () => true, walletEpoch = null } = {}) {
+  let pendingWrites;
+  do {
+    pendingWrites = storageWriteQueue;
+    await pendingWrites.catch(() => {});
+  } while (pendingWrites !== storageWriteQueue);
+  const snapshotRevision = networkSnapshotRevision;
+  let historyRevision = historyStorageRevision;
+  const [lockResult, initialStored] = await Promise.all([
+    sendMessage({ type: 'pqsb:get-locks', ...(typeof walletEpoch === 'string' ? { walletDataEpoch: walletEpoch } : {}) }),
     chrome.storage.local.get([HISTORY_KEY, SNAPSHOT_KEY]),
   ]);
+  let stored = initialStored;
+  while (historyRevision !== historyStorageRevision) {
+    if (!isCurrent()) return allLocks;
+    historyRevision = historyStorageRevision;
+    stored = await chrome.storage.local.get([HISTORY_KEY, SNAPSHOT_KEY]);
+  }
   if (!isCurrent()) return allLocks;
   if (!lockResult?.ok) throw new Error(lockResult?.error || 'Could not unlock vault records.');
+  if (typeof lockResult.walletDataEpoch !== 'string'
+    || (typeof walletEpoch === 'string' && lockResult.walletDataEpoch !== walletEpoch)) {
+    throw new Error('The wallet changed while loading. Reload Poqum and try again.');
+  }
+  const previousWalletDataEpoch = walletDataEpoch;
+  walletDataEpoch = lockResult.walletDataEpoch;
+  if (previousWalletDataEpoch !== walletDataEpoch) {
+    unsavedConfirmations.clear();
+    confirmationObservations.clear();
+    historyConfirmationChecks.clear();
+  }
   const saved = lockResult.locks && typeof lockResult.locks === 'object' && !Array.isArray(lockResult.locks) ? lockResult.locks : {};
   allLocks = Object.values(saved).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-  networkSnapshots = stored[SNAPSHOT_KEY] && typeof stored[SNAPSHOT_KEY] === 'object' && !Array.isArray(stored[SNAPSHOT_KEY]) ? stored[SNAPSHOT_KEY] : {};
+  if (snapshotRevision === networkSnapshotRevision) {
+    networkSnapshots = stored[SNAPSHOT_KEY] && typeof stored[SNAPSHOT_KEY] === 'object' && !Array.isArray(stored[SNAPSHOT_KEY]) ? stored[SNAPSHOT_KEY] : {};
+  }
   const savedHistory = stored[HISTORY_KEY] && typeof stored[HISTORY_KEY] === 'object' ? stored[HISTORY_KEY] : {};
+  reconcileHistoryStorage(savedHistory);
   const cachedHistory = networkSnapshots[activeNetworkId]?.history;
-  activity = (Array.isArray(cachedHistory) ? cachedHistory : Array.isArray(savedHistory[activeNetworkId]) ? savedHistory[activeNetworkId] : [])
+  const history = Array.isArray(savedHistory[activeNetworkId]) ? savedHistory[activeNetworkId] : Array.isArray(cachedHistory) ? cachedHistory : [];
+  activity = applyUnsavedConfirmations(history, activeNetworkId, unsavedConfirmations, confirmationObservations)
     .sort(compareHistoryActivity)
     .slice(0, 10);
   renderVaults();
   return allLocks;
 }
 
-async function refreshBalances({ networkId = activeNetworkId, networkOnly = false, showChecking = true } = {}) {
+async function refreshBalances({ networkId = activeNetworkId, networkOnly = false, showChecking = true,
+  walletEpoch = walletDataEpoch } = {}) {
   const historyNetworkId = networkId;
+  const refreshWalletEpoch = walletEpoch;
+  const finishObservation = historyObservationScopes.begin(historyNetworkId);
   const requestId = ++refreshGeneration;
+  historyRefreshRequests.set(historyNetworkId, requestId);
+  const isLatestHistoryRefresh = () => historyRefreshRequests.get(historyNetworkId) === requestId
+    && walletDataEpoch === refreshWalletEpoch;
   const indicatorRequestId = historyNetworkId === activeNetworkId ? ++refreshIndicatorRequestGeneration : null;
   const refreshController = new AbortController();
   const refreshTimeout = setTimeout(() => refreshController.abort(), 20_000);
   if (indicatorRequestId !== null) setRefreshIndicator('refreshing', { showChecking });
-  void refreshBitcoinPrice({ force: true });
+  void refreshBitcoinPrice();
   try {
+    const refreshObservation = await beginHistoryObservation(refreshWalletEpoch);
     const lockResult = await sendMessageWithTimeout(
-      { type: 'pqsb:get-locks' },
+      { type: 'pqsb:get-locks', walletDataEpoch: refreshWalletEpoch },
       20_000,
       'Refresh timed out.',
     );
-    if (!lockResult?.ok) throw new Error(lockResult?.error || 'Could not unlock vault records.');
+    if (!lockResult?.ok || lockResult.walletDataEpoch !== refreshWalletEpoch) {
+      throw new Error(lockResult?.error || 'The wallet changed during refresh. Reload Poqum and try again.');
+    }
     const locks = lockResult.locks && typeof lockResult.locks === 'object' ? lockResult.locks : {};
-    const lockList = Object.values(locks).filter((lock) => !networkOnly || lock.networkId === historyNetworkId);
+    const allRefreshLocks = Object.values(locks);
+    if (!networkOnly) {
+      for (const otherNetwork of new Set(allRefreshLocks.map((lock) => lock.networkId))) {
+        if (otherNetwork !== historyNetworkId) void refreshBalances({ networkId: otherNetwork, networkOnly: true, showChecking: false });
+      }
+    }
+    const lockList = allRefreshLocks.filter((lock) => lock.networkId === historyNetworkId);
     const providerPreferenceResult = await chrome.storage.session.get(BALANCE_PROVIDER_PREFERENCE_KEY).catch(() => ({}));
     const providerPreferences = providerPreferenceResult[BALANCE_PROVIDER_PREFERENCE_KEY]
       && typeof providerPreferenceResult[BALANCE_PROVIDER_PREFERENCE_KEY] === 'object'
@@ -1531,76 +1861,102 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
         : 0,
     ]));
     const results = await Promise.allSettled(lockList.map(async (lock) => {
+      const supersededResult = () => ({
+        lock, txs: [], historyError: false, balanceError: false, balanceProviderError: false, superseded: true,
+      });
+      if (!isLatestHistoryRefresh()) return supersededResult();
       const providerIndex = providerIndexes[lock.networkId] || 0;
       const providerName = balanceProviderNames[providerIndex];
       const base = balanceProviderBases[providerIndex]?.[lock.networkId];
       if (!base) throw new Error(`Unsupported network for ${lock.address}.`);
-      const addressResponse = await fetch(`${base}/address/${encodeURIComponent(lock.address)}`, { cache: 'no-store', signal: refreshController.signal });
-      if (!addressResponse.ok) throw new Error(`${providerName} returned HTTP ${addressResponse.status}.`);
-      const stats = await addressResponse.json();
+      const loadTransactions = async (path) => {
+        const response = await fetch(`${base}/address/${encodeURIComponent(lock.address)}/${path}`, { cache: 'no-store', signal: refreshController.signal });
+        if (!response.ok) throw new Error(`${providerName} returned HTTP ${response.status}.`);
+        const transactions = await response.json();
+        if (!Array.isArray(transactions) || transactions.some((tx) => !tx || typeof tx.txid !== 'string'
+          || !Array.isArray(tx.vin) || !Array.isArray(tx.vout) || typeof tx.status?.confirmed !== 'boolean'
+          || (tx.status.confirmed && !isConfirmedStatus(tx.status)))) {
+          throw new Error('Invalid transaction history response.');
+        }
+        return transactions.map((tx) => ({ ...tx, confirmationObservedAt: refreshObservation }));
+      };
+      const historyRequest = Promise.allSettled([loadTransactions('txs'), loadTransactions('txs/mempool')]);
+      let balanceError = false;
+      let balanceProviderError = false;
+      try {
+      let stats;
+      try {
+        const addressResponse = await fetch(`${base}/address/${encodeURIComponent(lock.address)}`, { cache: 'no-store', signal: refreshController.signal });
+        if (!addressResponse.ok) throw new Error(`${providerName} returned HTTP ${addressResponse.status}.`);
+        stats = await addressResponse.json();
+        if (!stats || typeof stats !== 'object') throw new Error('Invalid balance response.');
+      } catch (error) {
+        balanceProviderError = true;
+        throw error;
+      }
       const confirmed = (stats.chain_stats?.funded_txo_sum || 0) - (stats.chain_stats?.spent_txo_sum || 0);
       const unconfirmed = (stats.mempool_stats?.funded_txo_sum || 0) - (stats.mempool_stats?.spent_txo_sum || 0);
+      if (!isLatestHistoryRefresh()) return supersededResult();
       lock.balance = { confirmed, unconfirmed, checkedAt: new Date().toISOString() };
-      const balanceSaved = await sendMessage({ type: 'pqsb:update-lock-state', lockId: lock.id, balance: lock.balance });
+      const balanceSaved = await sendMessage({ type: 'pqsb:update-lock-state', lockId: lock.id, balance: lock.balance,
+        walletDataEpoch: refreshWalletEpoch });
       if (!balanceSaved?.ok) throw new Error(balanceSaved?.error || 'Could not save refreshed vault balance.');
-      await persistNetworkState(locks, lock.networkId);
+      if (!isLatestHistoryRefresh()) return supersededResult();
+      await persistNetworkState(locks, lock.networkId, undefined, refreshWalletEpoch);
+      if (!isLatestHistoryRefresh()) return supersededResult();
       try {
         const utxoResponse = await fetch(`${base}/address/${encodeURIComponent(lock.address)}/utxo`, { cache: 'no-store', signal: refreshController.signal });
         if (utxoResponse.ok) {
           const utxos = await utxoResponse.json();
+          if (!isLatestHistoryRefresh()) return supersededResult();
           lock.confirmedUtxos = Array.isArray(utxos) ? utxos.filter((utxo) => utxo.status?.confirmed && Number.isSafeInteger(utxo.value) && utxo.value > 0) : [];
-          const utxosSaved = await sendMessage({ type: 'pqsb:update-lock-state', lockId: lock.id, confirmedUtxos: lock.confirmedUtxos });
+          const utxosSaved = await sendMessage({ type: 'pqsb:update-lock-state', lockId: lock.id,
+            confirmedUtxos: lock.confirmedUtxos, walletDataEpoch: refreshWalletEpoch });
           if (!utxosSaved?.ok) throw new Error(utxosSaved?.error || 'Could not save refreshed vault outputs.');
-          await persistNetworkState(locks, lock.networkId);
+          if (!isLatestHistoryRefresh()) return supersededResult();
+          await persistNetworkState(locks, lock.networkId, undefined, refreshWalletEpoch);
         }
       } catch {
         // A UTXO lookup failure must not discard a successfully refreshed balance.
         if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
       }
-      let txs = null;
-      let historyError = false;
-      if (lock.networkId === historyNetworkId) {
-        const addressPath = `${base}/address/${encodeURIComponent(lock.address)}`;
-        const loadTransactions = async (path) => {
-          const response = await fetch(`${addressPath}/${path}`, { cache: 'no-store', signal: refreshController.signal });
-          if (!response.ok) throw new Error(`${providerName} returned HTTP ${response.status}.`);
-          return response.json();
-        };
-        const [chainResult, mempoolResult] = await Promise.allSettled([
-          loadTransactions('txs'),
-          loadTransactions('txs/mempool'),
-        ]);
+      } catch {
+        balanceError = true;
+      }
+      const [chainResult, mempoolResult] = await historyRequest;
         const chainTxs = chainResult.status === 'fulfilled' && Array.isArray(chainResult.value) ? chainResult.value : [];
         const mempoolTxs = mempoolResult.status === 'fulfilled' && Array.isArray(mempoolResult.value) ? mempoolResult.value : [];
-        historyError = chainResult.status === 'rejected' || mempoolResult.status === 'rejected';
-        txs = [...new Map([...chainTxs, ...mempoolTxs].filter((tx) => tx?.txid).map((tx) => [tx.txid, tx])).values()];
-      }
-      return { lock, txs, historyError };
+        const historyError = chainResult.status === 'rejected' || mempoolResult.status === 'rejected';
+        const txs = [...chainTxs, ...mempoolTxs];
+      return { lock, txs, historyError, balanceError, balanceProviderError };
     }));
+    if (!isLatestHistoryRefresh()) return false;
     const failedProviderNetworks = new Set();
     results.forEach((result, index) => {
-      if (result.status === 'rejected' || result.value.historyError) failedProviderNetworks.add(lockList[index].networkId);
+      if (result.status === 'rejected' || result.value.historyError || result.value.balanceProviderError) failedProviderNetworks.add(lockList[index].networkId);
     });
-    if (failedProviderNetworks.size && requestId === refreshGeneration) {
+    if (failedProviderNetworks.size && isLatestHistoryRefresh()) {
       const nextProviderPreferences = { ...providerPreferences };
       for (const failedNetworkId of failedProviderNetworks) {
         nextProviderPreferences[failedNetworkId] = (providerIndexes[failedNetworkId] + 1) % balanceProviderBases.length;
       }
-      await chrome.storage.session.set({ [BALANCE_PROVIDER_PREFERENCE_KEY]: nextProviderPreferences }).catch(() => {});
+      try { await chrome.storage.session.set({ [BALANCE_PROVIDER_PREFERENCE_KEY]: nextProviderPreferences }); } catch {}
     }
-    if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
     const selectedNetworkFailures = results.filter((result, index) => lockList[index].networkId === historyNetworkId
-      && (result.status === 'rejected' || result.value?.historyError)).length;
+      && (result.status === 'rejected' || result.value?.historyError || result.value?.balanceError)).length;
     const relevantResults = results.filter((result) => result.status === 'fulfilled' && result.value.lock.networkId === historyNetworkId);
+    let refreshedHistory = null;
+    let savedConfirmationMarkers = null;
     {
       const historyData = await chrome.storage.local.get(HISTORY_KEY);
+      if (!isLatestHistoryRefresh()) return false;
       const savedHistory = historyData[HISTORY_KEY] && typeof historyData[HISTORY_KEY] === 'object' ? historyData[HISTORY_KEY] : {};
-      const snapshotHistory = networkSnapshots[historyNetworkId]?.history;
+      reconcileHistoryStorage(savedHistory);
       const storedHistory = savedHistory[historyNetworkId];
-      const previousHistory = [...new Map([
-        ...(Array.isArray(storedHistory) ? storedHistory : []),
-        ...(Array.isArray(snapshotHistory) ? snapshotHistory : []),
-      ].filter((tx) => tx?.txid && historyDirection(tx)).map((tx) => [`${tx.txid}:${historyDirection(tx)}`, tx])).values()];
+      const snapshotHistory = networkSnapshots[historyNetworkId]?.history;
+      const previousHistory = applyUnsavedConfirmations((Array.isArray(storedHistory) ? storedHistory
+        : Array.isArray(snapshotHistory) ? snapshotHistory : []).filter((tx) => tx?.txid && historyDirection(tx)),
+      historyNetworkId, unsavedConfirmations, confirmationObservations);
       const previousByTxid = new Map(previousHistory.map((tx) => [tx.txid, tx]));
       const previousSentByTxid = new Map(previousHistory
         .filter((tx) => historyDirection(tx) === 'sent')
@@ -1612,7 +1968,6 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
       for (const result of relevantResults) {
         const { txs } = result.value;
         for (const tx of Array.isArray(txs) ? txs : []) {
-          if (byTxid.has(tx.txid)) continue;
           const walletInputSats = (tx.vin || []).reduce((sum, input) => sum
             + (ownedAddresses.has(input.prevout?.scriptpubkey_address) ? Number(input.prevout?.value || 0) : 0), 0);
           const walletOutputSats = (tx.vout || []).reduce((sum, output) => sum
@@ -1621,10 +1976,12 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
             + (!ownedAddresses.has(output.scriptpubkey_address) ? Number(output.value || 0) : 0), 0);
           const entry = {
             txid: tx.txid,
+            confirmationObservedAt: tx.confirmationObservedAt,
             walletInputSats,
             walletOutputSats,
             externalOutputSats,
-            feeSats: Number.isSafeInteger(Number(tx.fee)) ? Number(tx.fee) : null,
+            vout: tx.vout,
+            feeSats: tx.fee != null && Number.isSafeInteger(Number(tx.fee)) && Number(tx.fee) >= 0 ? Number(tx.fee) : null,
             confirmed: isConfirmedStatus(tx.status),
             blockTime: Number(tx.status?.block_time || 0),
             blockHeight: Number(tx.status?.block_height || 0),
@@ -1633,7 +1990,7 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
             entry.confirmed = true;
             entry.blockTime = Math.max(entry.blockTime, Number(tx.status?.block_time || 0));
           }
-          byTxid.set(tx.txid, entry);
+          byTxid.set(tx.txid, selectHistoryObservation(byTxid.get(tx.txid), entry));
         }
       }
       const freshActivity = [...byTxid.values()].flatMap((tx) => {
@@ -1645,37 +2002,12 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
           blockTime: tx.blockTime,
           blockHeight: tx.blockHeight || 0,
           feeSats: tx.feeSats,
+          feeRevision: tx.feeSats != null ? refreshObservation : undefined,
+          metadataRevision: refreshObservation,
           firstSeen: previousByTxid.get(tx.txid)?.firstSeen || (tx.confirmed ? 0 : Date.now()),
         };
         if (tx.walletInputSats > 0 && tx.walletOutputSats > 0 && tx.externalOutputSats === 0) {
-          const savedAmount = Number(previousSent?.amountSats);
-          const savedDestination = previousSent?.destination;
-          let transferSats = Number.isSafeInteger(savedAmount)
-            && savedAmount > 0
-            && savedAmount < tx.walletInputSats
-            && ownedAddresses.has(savedDestination)
-            ? savedAmount
-            : 0;
-
-          // Older history entries did not retain the intended self-recipient.
-          // A newly created change vault is labeled explicitly, so it can be
-          // excluded when its creation time is close to this transaction.
-          if (!transferSats) {
-            const txTime = Number(tx.blockTime || 0) * 1_000 || Number(previousSent?.firstSeen || 0);
-            const changeOutputs = (tx.vout || []).filter((output) => {
-              const lock = ownedLocksByAddress.get(output.scriptpubkey_address);
-              if (!lock || !/^Change vault\b/i.test(String(lock.label || ''))) return false;
-              const createdAt = Date.parse(lock.createdAt || '');
-              return txTime > 0 && Number.isFinite(createdAt) && Math.abs(createdAt - txTime) <= 30 * 60 * 1_000;
-            });
-            if (changeOutputs.length === 1) {
-              const changeSats = Number(changeOutputs[0].value || 0);
-              const inferredAmount = tx.walletOutputSats - changeSats;
-              if (Number.isSafeInteger(inferredAmount) && inferredAmount > 0 && inferredAmount < tx.walletInputSats) {
-                transferSats = inferredAmount;
-              }
-            }
-          }
+          const transferSats = inferSelfTransferAmount(tx, previousSent, ownedAddresses, ownedLocksByAddress);
 
           // If this wallet cannot identify the intended self-recipient, avoid
           // displaying input totals as the amount the user chose to send.
@@ -1693,8 +2025,18 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
         }
         return [];
       }).filter((tx) => Number.isSafeInteger(tx.amountSats) && tx.amountSats > 0);
+      for (const tx of freshActivity) {
+        const listed = byTxid.get(tx.txid);
+        if (!recordHistoryListObservation(historyNetworkId, tx, previousByTxid.get(tx.txid),
+          unsavedConfirmations, confirmationObservations, listed?.confirmationObservedAt) && listed) {
+          listed.confirmationConflict = true;
+        }
+      }
       const historyKey = (tx) => `${tx.txid}:${historyDirection(tx)}`;
       const mergedHistory = mergeHistoryPreservingConfirmation(freshActivity, previousHistory);
+      for (const tx of mergedHistory.values()) {
+        if (byTxid.get(tx.txid)?.confirmationConflict) tx.confirmationNeedsRecheck = true;
+      }
       for (const tx of Array.isArray(previousHistory) ? previousHistory : []) {
         if (!mergedHistory.has(historyKey(tx))) mergedHistory.set(historyKey(tx), {
           ...tx,
@@ -1702,44 +2044,102 @@ async function refreshBalances({ networkId = activeNetworkId, networkOnly = fals
           confirmationNeedsRecheck: false,
         });
       }
-      const needsStatusCheck = [...mergedHistory.values()].filter((tx) => tx.confirmationNeedsRecheck
-        || (!tx.confirmed && !byTxid.has(tx.txid))).slice(0, 20);
-      await Promise.allSettled(needsStatusCheck.map(async (tx) => {
-        const status = await fetchJsonWithTimeout(`${apiBases[historyNetworkId]}/tx/${encodeURIComponent(tx.txid)}/status`, 7_000, 'cached transaction status', 'Mempool.space', refreshController.signal);
-        Object.assign(tx, reconcileConfirmationStatus(tx, status));
-      }));
-      if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
+      await recheckHistoryConfirmations([...mergedHistory.values()], {
+        networkId: historyNetworkId,
+        confirmations: unsavedConfirmations,
+        observations: confirmationObservations,
+        isCurrent: isLatestHistoryRefresh,
+        shouldCheck: (tx) => tx.confirmationNeedsRecheck || !byTxid.has(tx.txid),
+        nextObservation: () => refreshObservation,
+        fetchStatus: (txid) => fetchJsonWithTimeout(
+          `${apiBases[historyNetworkId]}/tx/${encodeURIComponent(txid)}/status`,
+          7_000, 'cached transaction status', 'Mempool.space', refreshController.signal,
+        ),
+      });
       for (const tx of mergedHistory.values()) delete tx.confirmationNeedsRecheck;
-      activity = [...mergedHistory.values()]
-        .sort(compareHistoryActivity)
-        .slice(0, 10);
-      savedHistory[historyNetworkId] = activity;
-      await chrome.storage.local.set({ [HISTORY_KEY]: savedHistory });
+      const nextHistory = applyUnsavedConfirmations([...mergedHistory.values()], historyNetworkId, unsavedConfirmations, confirmationObservations)
+        .sort(compareHistoryActivity);
+      savedConfirmationMarkers = new Map(unsavedConfirmations);
+      let candidates = [];
+      let updated = await writeHistoryUpdate(historyNetworkId, {
+        entries: nextHistory, base: Array.isArray(storedHistory) ? storedHistory : [], refreshRevision: refreshObservation,
+        refreshComplete: networkLocks.length > 0 && selectedNetworkFailures === 0,
+      }, { onRevalidationCandidates: (rows) => { candidates = rows; }, walletEpoch: refreshWalletEpoch });
+      if (!isLatestHistoryRefresh()) return false;
+      for (let offset = 0; offset < candidates.length && !refreshController.signal.aborted; offset += 10) {
+        const revision = await beginHistoryObservation(refreshWalletEpoch);
+        const checks = await Promise.allSettled(candidates.slice(offset, offset + 10).map(async (tx) => {
+          const status = await fetchJsonWithTimeout(
+            `${apiBases[historyNetworkId]}/tx/${encodeURIComponent(tx.txid)}/status`,
+            7_000, 'compacted transaction status', 'Mempool.space', refreshController.signal,
+          );
+          if (typeof status?.confirmed !== 'boolean'
+            || (status.confirmed && !(Number.isSafeInteger(status.block_height) && status.block_height > 0))) return null;
+          recordConfirmationObservation(historyNetworkId, {
+            txid: tx.txid, confirmed: status.confirmed, blockHeight: status.block_height, blockTime: status.block_time,
+          }, unsavedConfirmations, confirmationObservations, revision, { markUnsaved: false });
+          return applyUnsavedConfirmations([tx], historyNetworkId, unsavedConfirmations, confirmationObservations)[0];
+        }));
+        const entries = checks.filter((check) => check.status === 'fulfilled' && check.value).map((check) => check.value);
+        if (entries.length && isLatestHistoryRefresh()) {
+          updated = await writeHistoryUpdate(historyNetworkId,
+            { entries, refreshRevision: revision, refreshComplete: false }, { walletEpoch: refreshWalletEpoch });
+        }
+      }
+      if (!isLatestHistoryRefresh()) return false;
+      refreshedHistory = applyUnsavedConfirmations(updated, historyNetworkId, unsavedConfirmations, confirmationObservations);
+      const retainedTxids = new Set(refreshedHistory.map((tx) => tx.txid));
+      const submittedTxids = new Set(nextHistory.map((tx) => tx.txid));
+      for (const txid of submittedTxids) {
+        const key = confirmationKey(historyNetworkId, txid);
+        const marker = savedConfirmationMarkers.get(key);
+        const openDetails = activeTransactionDetails?.txid === txid
+          && (activeTransactionDetails.networkId || activeNetworkId) === historyNetworkId;
+        // A successful history write may deliberately discard older rows.
+        if (!retainedTxids.has(txid) && !openDetails && marker && unsavedConfirmations.get(key) === marker) {
+          unsavedConfirmations.delete(key);
+        }
+      }
+      if (activeNetworkId === historyNetworkId) activity = refreshedHistory;
     }
-    await reconcileDappBroadcasts(lockList, refreshController.signal);
-    if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
-    await persistNetworkState(locks, historyNetworkId, activity);
-    await loadLocks();
-    if (refreshController.signal.aborted) throw new Error('Refresh timed out.');
+    if (!refreshController.signal.aborted) {
+      await reconcileDappBroadcasts(lockList, refreshController.signal, refreshWalletEpoch).catch(() => {});
+    }
+    if (!isLatestHistoryRefresh()) return false;
+    await persistNetworkState(locks, historyNetworkId, refreshedHistory ?? undefined, refreshWalletEpoch);
+    for (const tx of refreshedHistory || []) {
+      const key = confirmationKey(historyNetworkId, tx.txid);
+      const marker = savedConfirmationMarkers?.get(key);
+      if (marker && tx.confirmed === (marker.confirmed !== false)
+        && tx.blockHeight === marker.blockHeight && tx.blockTime === marker.blockTime
+        && unsavedConfirmations.get(key) === marker) unsavedConfirmations.delete(key);
+    }
+    if (activeNetworkId === historyNetworkId && isLatestHistoryRefresh()) {
+      await loadLocks({ isCurrent: () => activeNetworkId === historyNetworkId && isLatestHistoryRefresh(), walletEpoch: refreshWalletEpoch });
+    }
     if (settingsDrawer.classList.contains('is-open') && !byId('drawer-addresses').hidden) renderDrawerAddresses();
     if (indicatorRequestId === refreshIndicatorRequestGeneration && activeNetworkId === historyNetworkId) {
       const state = selectedNetworkFailures === 0 ? 'refreshed' : 'failed';
       setRefreshIndicator(state === 'refreshed' && byId('home-view').dataset.refreshIndicatorSuppressed === 'true'
         ? 'idle' : state);
     }
+    return selectedNetworkFailures === 0;
   } catch {
     if (indicatorRequestId === refreshIndicatorRequestGeneration && activeNetworkId === historyNetworkId) {
       setRefreshIndicator('failed');
     }
-    if (requestId === refreshGeneration && activeNetworkId === historyNetworkId) {
-      await loadLocks({ isCurrent: () => requestId === refreshGeneration && activeNetworkId === historyNetworkId }).catch(() => {});
+    if (isLatestHistoryRefresh() && activeNetworkId === historyNetworkId) {
+      await loadLocks({ isCurrent: () => isLatestHistoryRefresh() && activeNetworkId === historyNetworkId,
+        walletEpoch: refreshWalletEpoch }).catch(() => {});
     }
+    return false;
   } finally {
     clearTimeout(refreshTimeout);
+    await finishObservation();
   }
 }
 
-async function reconcileDappBroadcasts(locks, signal = null) {
+async function reconcileDappBroadcasts(locks, signal = null, walletEpoch = walletDataEpoch) {
   const commitments = new Map();
   for (const lock of locks) {
     const commitment = lock.spendCommitment;
@@ -1761,7 +2161,7 @@ async function reconcileDappBroadcasts(locks, signal = null) {
       ? commitment.lockIds
       : locks.filter((lock) => lock.spendCommitment?.txid === commitment.txid).map((lock) => lock.id);
     const checkedAt = Date.now();
-    await sendMessage({ type: 'pqsb:mark-broadcast', lockIds, txid: commitment.txid, checkedAt });
+    await sendMessage({ type: 'pqsb:mark-broadcast', lockIds, txid: commitment.txid, checkedAt, walletDataEpoch: walletEpoch });
     const status = await fetchJsonWithTimeout(
       `${apiBases[networkId]}/tx/${encodeURIComponent(commitment.txid)}/status`,
       7_000,
@@ -1778,6 +2178,7 @@ async function reconcileDappBroadcasts(locks, signal = null) {
       checkedAt,
       blockHeight: Number(status.block_height || 0),
       blockTime: Number(status.block_time || 0),
+      walletDataEpoch: walletEpoch,
     });
   }));
 }
@@ -1916,6 +2317,10 @@ function setStage(stage) {
   byId('cancel-qr-scan').hidden = !isRecipientStage || recipientMode === 'entry';
   byId('preview-spend').hidden = stage !== 'amount';
   byId('send-summary').hidden = stage !== 'review';
+  if (stage === 'review' && dappPaymentRequestId) {
+    renderDappReviewFiatQuote();
+    if (!freshFiatPrice(fiatPrices.get('USD'), BTC_PRICE_CACHE_TTL_MS)) refreshVisibleFiatQuotes();
+  }
   byId('sign-spend').hidden = stage !== 'review';
   byId('retry-submit').hidden = stage !== 'submitting' || !currentSpend?.submissionFailed;
   byId('start-new-send').hidden = stage !== 'submitting' || !sendRecoveryAvailable || !currentSpend?.submissionFailed;
@@ -2638,7 +3043,7 @@ byId('network').addEventListener('change', async () => {
   await loadLocks();
   renderVaults();
   renderDrawerAddresses();
-  void refreshBitcoinPrice({ force: true });
+  void refreshBitcoinPrice();
   if (currentLocks.length) refreshBalances();
 });
 byId('drawer-network-open').addEventListener('click', () => setNetworkSheetOpen(true));
@@ -2969,7 +3374,8 @@ async function previewCurrentSpend() {
       const amountUsd = document.createElement('small');
       amountUsd.className = 'review-amount-usd';
       amountUsd.textContent = usdForSats(built.sendSats, signingLock.networkId);
-      if (amountUsd.textContent) amountCard.append(amountUsd);
+      amountUsd.hidden = !amountUsd.textContent;
+      amountCard.append(amountUsd);
     }
     summary.append(amountCard);
     const recipient = document.createElement('div');
@@ -3156,6 +3562,7 @@ async function returnDappSignedSpend(spend) {
 
 async function submitSignedSpend(spend) {
   if (!spend?.signedTx || currentSpend !== spend) return;
+  const operationWalletEpoch = walletDataEpoch;
   const button = byId('retry-submit');
   const originalContent = button.innerHTML;
   spend.submissionFailed = false;
@@ -3201,6 +3608,7 @@ async function submitSignedSpend(spend) {
       type: 'pqsb:mark-broadcast',
       lockIds: spend.inputs.map((input) => input.lock.id),
       txid: submittedTxid,
+      walletDataEpoch: operationWalletEpoch,
       ...(typeof spend.submissionStatus?.confirmed === 'boolean' ? {
         confirmed: spend.submissionStatus.confirmed,
         blockHeight: Number(spend.submissionStatus.block_height || 0),
@@ -3230,15 +3638,18 @@ async function submitSignedSpend(spend) {
       netSats: Number(spend.recipientSats),
     } : null;
     if (sentHistoryItem) {
-      activity = [sentHistoryItem, ...(receivedHistoryItem ? [receivedHistoryItem] : []), ...activity.filter((tx) => tx.txid !== submittedTxid)].slice(0, 10);
-      renderHistory();
-      const historyStored = await chrome.storage.local.get(HISTORY_KEY);
-      const savedHistory = historyStored[HISTORY_KEY] && typeof historyStored[HISTORY_KEY] === 'object' ? historyStored[HISTORY_KEY] : {};
-      savedHistory[spend.lock.networkId] = activity;
-      await chrome.storage.local.set({ [HISTORY_KEY]: savedHistory });
-      networkSnapshots[spend.lock.networkId] = { ...networkSnapshots[spend.lock.networkId], history: activity };
-      storageWriteQueue = storageWriteQueue.catch(() => {}).then(() => chrome.storage.local.set({ [SNAPSHOT_KEY]: networkSnapshots }));
-      await storageWriteQueue;
+      try {
+        const entries = [sentHistoryItem, ...(receivedHistoryItem ? [receivedHistoryItem] : [])];
+        const history = await writeHistoryUpdate(spend.lock.networkId, { entries }, { walletEpoch: operationWalletEpoch });
+        if (activeNetworkId === spend.lock.networkId) {
+          activity = applyUnsavedConfirmations(history, spend.lock.networkId, unsavedConfirmations, confirmationObservations);
+          renderHistory();
+        }
+        networkSnapshots[spend.lock.networkId] = { ...networkSnapshots[spend.lock.networkId], history };
+        await queueNetworkSnapshotsWrite(spend.lock.networkId, operationWalletEpoch);
+      } catch {
+        // The network already accepted the transaction. A later refresh can recover its history.
+      }
     }
     byId('sent-txid').textContent = submittedTxid;
     byId('sent-explorer').href = `${explorerTxBases[spend.lock.networkId]}${submittedTxid}`;
@@ -3248,7 +3659,7 @@ async function submitSignedSpend(spend) {
     setSendStatus(spend.submissionStatus?.confirmed === true
       ? 'Transaction confirmed by the network.'
       : 'Submitted to Mempool.space. Submission is not confirmation.', true);
-    await refreshBalances();
+    await refreshBalances({ walletEpoch: operationWalletEpoch });
   } catch (error) {
     if (currentSpend !== spend) return;
     spend.submissionFailed = true;
@@ -3843,6 +4254,7 @@ async function showDiagnosticsFirstOpenNotice() {
 
   await new Promise((resolve) => window.setTimeout(resolve, 650));
   if (byId('home-view').hidden) return;
+  if (!byId('currency-sheet').hidden) closeCurrencySheet(false);
   diagnosticsFirstOpenDismissal = new Promise((resolve) => { resolveDiagnosticsFirstOpenDismissal = resolve; });
   diagnosticsFirstOpenShowing = true;
   byId('diagnostics-first-open').hidden = false;
@@ -4148,8 +4560,9 @@ async function initializeWalletContent({ revealFrom = null, isCurrent = () => tr
     dappPaymentDetails = request;
     activeNetworkId = request.networkId;
   }
-  const stored = await chrome.storage.local.get([NETWORK_KEY, LEVEL_KEY, BALANCE_UNIT_KEY]);
+  const stored = await chrome.storage.local.get([NETWORK_KEY, LEVEL_KEY, BALANCE_UNIT_KEY, FIAT_CURRENCY_KEY]);
   if (!isCurrent()) return;
+  selectedCurrency = isFiatCurrency(stored[FIAT_CURRENCY_KEY]) ? stored[FIAT_CURRENCY_KEY] : 'USD';
   balanceInSats = stored[BALANCE_UNIT_KEY] === true;
   const savedNetwork = stored[NETWORK_KEY];
   if (!dappPaymentRequestId && networkNames[savedNetwork]) activeNetworkId = savedNetwork;
@@ -4159,7 +4572,7 @@ async function initializeWalletContent({ revealFrom = null, isCurrent = () => tr
   renderDrawerNetwork();
   await loadCachedBitcoinPrice();
   if (!isCurrent()) return;
-  void refreshBitcoinPrice({ force: true });
+  void refreshBitcoinPrice();
   const locks = await loadLocks();
   if (!isCurrent()) return;
   void refreshConnectedDappBadge();

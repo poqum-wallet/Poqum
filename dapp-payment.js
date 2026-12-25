@@ -3,6 +3,9 @@ import { chooseDappPaymentInputs } from './src/dapp-payment-planner.js';
 import { supportsMultiVaultSpend } from './src/pqsb-spend-compatibility.js';
 import { randomIntegerBelow } from './src/secure-random.js';
 import { initializeLocalization } from './src/localization.js';
+import { createFiatPriceCache } from './src/fiat-price-cache.js';
+
+const fiatPriceCache = createFiatPriceCache({ storage: chrome.storage.local });
 
 let localization = { t: (message) => message };
 const localizationReady = initializeLocalization().then((instance) => {
@@ -162,13 +165,8 @@ async function loadFiatPrice() {
     return;
   }
   try {
-    const stored = await chrome.storage.local.get('pq-wallet-btc-usd-cache-v1');
-    const cached = stored['pq-wallet-btc-usd-cache-v1'];
-    if (Number(cached?.price) > 0 && Date.now() - Number(cached.fetchedAt || 0) < 60_000) btcUsdPrice = Number(cached.price);
-    if (!btcUsdPrice) {
-      const price = await fetchJson('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd', 8_000);
-      btcUsdPrice = Number(price?.bitcoin?.usd) || 0;
-    }
+    const cache = await fiatPriceCache.refresh();
+    btcUsdPrice = Number(cache?.prices?.USD) || 0;
     if (btcUsdPrice > 0) {
       byId('amount-fiat').textContent = `≈ $${(details.amountSats / 100_000_000 * btcUsdPrice).toFixed(2)} USD`;
       byId('amount-fiat').hidden = false;
@@ -208,11 +206,15 @@ async function prepareReview() {
       return;
     }
     const response = await send({ type: 'pqsb:get-locks' });
+    if (typeof response.walletDataEpoch !== 'string') throw new Error('Could not verify the current wallet. Reload Poqum and try again.');
+    const walletDataEpoch = response.walletDataEpoch;
     const locks = Object.values(response.locks || {}).filter((lock) => lock.networkId === details.networkId);
     if (!locks.length) throw new Error('No vaults are available on this network.');
     const refreshed = await Promise.all(locks.map(async (lock) => {
       const utxos = await fetchAddressUtxos(details.networkId, lock.address);
-      const result = await send({ type: 'pqsb:update-lock-state', lockId: lock.id, confirmedUtxos: utxos });
+      const result = await send({
+        type: 'pqsb:update-lock-state', lockId: lock.id, confirmedUtxos: utxos, walletDataEpoch,
+      });
       if (!result?.ok) throw new Error(result?.error || 'Could not refresh a vault output.');
       return { ...lock, confirmedUtxos: utxos };
     }));
