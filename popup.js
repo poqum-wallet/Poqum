@@ -1268,7 +1268,7 @@ function queueNetworkSnapshotsWrite(networkId) {
   const write = sendMessage({ type: 'pqsb:update-network-snapshot', networkId, snapshot }).then((result) => {
     if (!result?.ok) throw new Error(result?.error || 'Could not save the network snapshot.');
   });
-  storageWriteQueue = Promise.all([storageWriteQueue.catch(() => {}), write]).then(() => undefined);
+  storageWriteQueue = Promise.all([storageWriteQueue.catch(() => {}), write]).then(() => undefined).catch(() => {});
   return write;
 }
 

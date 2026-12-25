@@ -85,6 +85,21 @@ test('snapshot writes capture one network payload for the worker queue', async (
   assert.equal(context.networkSnapshotRevision, 1);
 });
 
+test('snapshot tracking absorbs failures while the caller still receives the save error', async () => {
+  const start = source.indexOf('function queueNetworkSnapshotsWrite(');
+  const end = source.indexOf('\nfunction renderBalance(', start);
+  assert.ok(start >= 0 && end > start);
+  const context = {
+    networkSnapshots: { mainnet: { confirmed: 10 } }, networkSnapshotRevision: 0,
+    storageWriteQueue: Promise.resolve(), structuredClone,
+    sendMessage: async () => ({ ok: false, error: 'Snapshot save failed.' }),
+  };
+  const enqueue = vm.runInNewContext(source.slice(start, end) + '\nqueueNetworkSnapshotsWrite;', context);
+  const write = enqueue('mainnet');
+  await assert.rejects(write, /Snapshot save failed/);
+  await assert.doesNotReject(context.storageWriteQueue);
+});
+
 test('a late lock reload cannot replace a newer snapshot', async () => {
   const start = source.indexOf('async function loadLocks(');
   const end = source.indexOf('\nasync function refreshBalances(', start);
