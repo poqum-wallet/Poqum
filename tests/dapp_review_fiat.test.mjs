@@ -25,7 +25,7 @@ test('visible dApp review refreshes quotes and updates its amount without rebuil
     btcUsdPrice: 0, fiatPrices: new Map(), fiatExpiryTimer: null,
     BTC_PRICE_CACHE_TTL_MS: FIAT_PRICE_TTL_MS, activeTransactionDetails: null,
     byId: (id) => views[id], refreshBitcoinPrice: () => { requests++; },
-    renderHistory() {}, renderBalance() {}, clearTimeout() {}, setTimeout() {},
+    renderSendFeeFiat() {}, refreshFeeOptionFiat() {}, renderHistory() {}, renderBalance() {}, clearTimeout() {}, setTimeout() {},
   };
   const api = vm.runInNewContext(source.slice(usdStart, usdEnd) + '\n' + source.slice(start, end)
     + '\n({ applyFiatQuotes, refreshVisibleFiatQuotes });', context);
