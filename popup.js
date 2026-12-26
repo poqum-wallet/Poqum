@@ -8,7 +8,7 @@ import { enableBiometricUnlock, getBiometricPassphrase, hasBiometricUnlock } fro
 import { isMainScrollAtTop } from './src/home-history-scroll.js';
 import { observeBalanceCardForRefreshPosition } from './src/home-refresh-position.js';
 import { initializeLocalization } from './src/localization.js';
-import { FIAT_CURRENCY_KEY, currencyGroups, formatFiatAmount, freshFiatPrice, isFiatCurrency } from './src/fiat-currency.js';
+import { FIAT_CURRENCY_KEY, currencyGroups, formatFiatAmount, formatFiatSats, freshFiatPrice, isFiatCurrency } from './src/fiat-currency.js';
 import { inertCurrencyBackground, moveCurrencyRadioFocus } from './src/currency-picker.js';
 import { createFiatPriceCache, FIAT_PRICE_CACHE_KEY, FIAT_PRICE_TTL_MS } from './src/fiat-price-cache.js';
 
@@ -1079,6 +1079,8 @@ function renderCurrencyOptions() {
           await chrome.storage.local.set({ [FIAT_CURRENCY_KEY]: currency.code });
           selectedCurrency = currency.code;
           renderBalance();
+          renderSendFeeFiat();
+          refreshFeeOptionFiat();
           closeCurrencySheet();
           void refreshBitcoinPrice();
         } catch {
@@ -1167,6 +1169,8 @@ chrome.storage.onChanged?.addListener((changes, area) => {
   currencyDraft = selectedCurrency;
   if (!byId('currency-sheet').hidden) updateCurrencyRadioStates();
   renderBalance();
+  renderSendFeeFiat();
+  refreshFeeOptionFiat();
   void refreshBitcoinPrice();
 });
 function applyFiatQuotes(cache) {
@@ -1184,6 +1188,8 @@ function applyFiatQuotes(cache) {
   renderHistory();
   renderBalance();
   renderDappReviewFiatQuote();
+  renderSendFeeFiat();
+  refreshFeeOptionFiat();
   if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
 }
 
@@ -2499,6 +2505,33 @@ function refreshMaxSpendAmount() {
   if (currentSpend?.maxSpend) byId('send-amount').value = formatSendAmount(getMaximumSpend());
 }
 
+function renderSendFeeFiat() {
+  const element = byId('send-fee-fiat');
+  const price = activeNetworkId === 'mainnet' ? fiatPrices.get(selectedCurrency)?.price || 0 : 0;
+  const fiat = sendFeeEstimateReady && currentSpend && currentSpend.lock.networkId === activeNetworkId
+    ? formatFiatSats(sendFeeEstimateSats, selectedCurrency, price, { allowZero: activeNetworkId !== 'mainnet' })
+    : '';
+  element.textContent = fiat;
+  element.hidden = !fiat;
+}
+
+function renderFeeOptionFiat(tier, fee) {
+  const element = byId(`fee-${tier}-fiat`);
+  const price = activeNetworkId === 'mainnet' ? fiatPrices.get(selectedCurrency)?.price || 0 : 0;
+  const fiat = currentSpend && currentSpend.lock.networkId === activeNetworkId
+    ? formatFiatSats(fee, selectedCurrency, price, { allowZero: activeNetworkId !== 'mainnet' })
+    : '';
+  element.textContent = fiat;
+  element.hidden = !fiat;
+}
+
+function refreshFeeOptionFiat() {
+  for (const tier of ['slow', 'normal', 'fast']) {
+    const value = byId(`fee-${tier}-value`);
+    if (value.dataset.feeSats !== undefined) renderFeeOptionFiat(tier, Number(value.dataset.feeSats));
+  }
+}
+
 function renderAmountStep() {
   const amountValue = parseSendAmount(byId('send-amount').value);
   const plan = chooseSpendPlan(amountValue, currentSpend?.preferredLockId, currentSpend?.maxSpend === true);
@@ -2541,6 +2574,7 @@ function renderAmountStep() {
   }
   sendFeeEstimateSats = plan.fee || 0;
   byId('send-fee-preview').textContent = sendFeeEstimateReady ? `${sendFeeEstimateSats.toLocaleString()} sats` : 'Checking…';
+  renderSendFeeFiat();
   if (sendFeeRates && sendFeeEstimateReady) renderFeePicker();
   else byId('send-fee-tier-label').textContent = ({ slow: 'Slow', normal: 'Normal', fast: 'Fast', custom: 'Custom' })[sendFeeChoice] || 'Normal';
   document.querySelectorAll('[data-amount]').forEach((button) => {
@@ -2638,7 +2672,11 @@ function renderFeePicker() {
     const tierAmount = maxSpend ? getMaximumSpend(rate) : amount;
     const locks = chooseSpendPlan(tierAmount, currentSpend?.preferredLockId, maxSpend, rate).locks;
     byId(`fee-${tier}-eta`).textContent = localization.t(eta[tier]);
-    byId(`fee-${tier}-value`).textContent = `${estimateSpendFeeAtRate(locks, outputCount, rate).toLocaleString()} sats`;
+    const fee = estimateSpendFeeAtRate(locks, outputCount, rate);
+    const value = byId(`fee-${tier}-value`);
+    value.textContent = `${fee.toLocaleString()} sats`;
+    value.dataset.feeSats = String(fee);
+    renderFeeOptionFiat(tier, fee);
     document.querySelector(`[data-fee-speed="${tier}"]`).setAttribute('aria-pressed', String(sendFeeChoice === tier));
   }
   const selectedTier = localization.t(labels[sendFeeChoice]);

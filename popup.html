@@ -489,7 +489,7 @@
             <button type="button" data-amount="1000">1k</button><button type="button" data-amount="5000">5k</button><button type="button" data-amount="10000">10k</button><button type="button" data-amount="max">Max</button>
           </div>
           <div id="amount-available-row" class="amount-available-row" hidden><span>Available <strong id="amount-available-sats">—</strong> sats</span><button id="amount-available-max" type="button">Max</button></div>
-          <div id="amount-fee-row" class="amount-fee-row"><span class="amount-fee-label"><strong>Network fee</strong><small id="send-fee-tier-label">Normal</small></span><span class="amount-fee-actions"><button id="retry-fee" class="fee-retry" type="button" aria-label="Retry fee estimate" hidden>Retry</button><button id="open-fee-picker" class="fee-estimate-value" type="button" aria-label="Choose network fee" aria-haspopup="dialog" aria-expanded="false"><strong id="send-fee-preview">Checking…</strong><span aria-hidden="true">›</span></button></span></div>
+          <div id="amount-fee-row" class="amount-fee-row"><span class="amount-fee-label"><strong>Network fee</strong><small id="send-fee-tier-label">Normal</small></span><span class="amount-fee-actions"><button id="retry-fee" class="fee-retry" type="button" aria-label="Retry fee estimate" hidden>Retry</button><button id="open-fee-picker" class="fee-estimate-value" type="button" aria-label="Choose network fee" aria-haspopup="dialog" aria-expanded="false"><span class="fee-estimate-amounts"><strong id="send-fee-preview">Checking…</strong><small id="send-fee-fiat" hidden></small></span><span class="fee-estimate-chevron" aria-hidden="true">›</span></button></span></div>
           <p id="amount-validation" class="amount-validation" aria-live="polite"></p>
         </div>
       </section>
@@ -499,9 +499,9 @@
           <div class="fee-picker-handle" aria-hidden="true"></div>
           <div class="fee-picker-heading"><strong id="fee-picker-title">Network fee</strong><span id="fee-picker-current">Current estimates</span></div>
           <div class="fee-picker-options" role="group" aria-label="Fee speed">
-            <button type="button" data-fee-speed="slow"><span><strong>Slow</strong><small>Lower fee · <span id="fee-slow-eta">—</span></small></span><b id="fee-slow-value">—</b></button>
-            <button type="button" data-fee-speed="normal"><span><strong>Normal</strong><small>Recommended · <span id="fee-normal-eta">—</span></small></span><b id="fee-normal-value">—</b></button>
-            <button type="button" data-fee-speed="fast"><span><strong>Fast</strong><small>Higher fee · <span id="fee-fast-eta">—</span></small></span><b id="fee-fast-value">—</b></button>
+            <button type="button" data-fee-speed="slow"><span><strong>Slow</strong><small>Lower fee · <span id="fee-slow-eta">—</span></small></span><span class="fee-option-amount"><b id="fee-slow-value">—</b><small id="fee-slow-fiat" hidden></small></span></button>
+            <button type="button" data-fee-speed="normal"><span><strong>Normal</strong><small>Recommended · <span id="fee-normal-eta">—</span></small></span><span class="fee-option-amount"><b id="fee-normal-value">—</b><small id="fee-normal-fiat" hidden></small></span></button>
+            <button type="button" data-fee-speed="fast"><span><strong>Fast</strong><small>Higher fee · <span id="fee-fast-eta">—</span></small></span><span class="fee-option-amount"><b id="fee-fast-value">—</b><small id="fee-fast-fiat" hidden></small></span></button>
           </div>
           <button id="toggle-custom-fee" class="custom-fee-toggle" type="button">Set custom rate ›</button>
           <div id="custom-fee-controls" class="custom-fee-controls" hidden>
